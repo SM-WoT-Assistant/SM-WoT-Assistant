@@ -123,7 +123,6 @@ class WotAssistantHQ:
         self.map_mode = 2 
         self.dialog_open = False 
         self.edit_focus_lock = False
-        self._last_mode_hotkey_ts = 0.0
         self.active_view = ""
         self._startup_complete = False
         self._tray_icon = None
@@ -166,7 +165,6 @@ class WotAssistantHQ:
         
         self.w = self.settings.get("edit_w", 800)
         self.h = self.w + 160
-        self.alpha = self.settings.get("edit_alpha", 1.0)
         
         self._start_to_tray = "--tray" in sys.argv
         self._unhide_on_battle_var = tk.BooleanVar(value=self.settings.get("unhide_on_battle", True))
@@ -325,7 +323,6 @@ class WotAssistantHQ:
 
         # 2. Build UI — t_ui() reads from cache (translated if batch OK, EN if batch failed)
         self.ui_mgr.setup_ui()
-        self.refresh_mode_indicator()
         self.bind_events()
 
         self.painter = pnt.MapPainter(self.canvas, self, self.data_mgr)
@@ -598,7 +595,6 @@ class WotAssistantHQ:
         else:
             self.settings[f"{prefix}x"] = cx
             self.settings[f"{prefix}y"] = cy
-        self.settings[f"{prefix}alpha"] = self.alpha
         self.settings["unhide_on_battle"] = self._unhide_on_battle_var.get()
         self.settings["auto_update"] = self.auto_update_var.get()
         self.settings["launch_on_game_start"] = self._launch_on_game_start_var.get()
@@ -908,8 +904,6 @@ class WotAssistantHQ:
             if hasattr(self, "ai_stats") and self.ai_stats:
                 self.ai_stats.configure(self.settings["ai_key"])
 
-        self._last_mode_hotkey_ts = 0
-
     def _battle_hide_window(self, source='?'):
         """The app must not appear over the battle at all - the schemes in
         battle are drawn by the mod on the minimap (v2.0: always on).
@@ -985,47 +979,10 @@ class WotAssistantHQ:
         try:
             self.root.update_idletasks()
             self.map_renderer.show_main_splash()
-            self.root.attributes("-alpha", self.alpha)
             self._sync_po_pos()
             self.painter.redraw()
         finally:
             self._redrawing = False
-
-    def refresh_mode_indicator(self):
-        fmt_enabled = self.win_mgr.format_mode_enabled
-        fmt_text = "ON" if fmt_enabled else "OFF"
-        text = f"[{self.t('ui', 'format_label')}] {fmt_text}"
-        if hasattr(self, "status_label"):
-            self.status_label.config(text=text, fg="cyan")
-        if hasattr(self, "btn_format_lock"):
-            self.btn_format_lock.config(
-                text=chr(0xF09C) if fmt_enabled else chr(0xF023),
-                fg="#ffaa00" if fmt_enabled else "#bbbbbb"
-            )
-
-    def toggle_formatting_mode(self, from_lock_button=False):
-        """F8: вмикає/вимикає тільки режим форматування (без перемикання edit/norm)."""
-        if self.dialog_open:
-            return
-        now = time.time()
-        if now - self._last_mode_hotkey_ts < 0.2:
-            return
-        self._last_mode_hotkey_ts = now
-
-        new_state = not self.win_mgr.format_mode_enabled
-        self.win_mgr.set_format_mode(new_state)
-
-        if new_state:
-            self.root.lift()
-            self.root.focus_force()
-        elif from_lock_button:
-            self.root.lift()
-            self.root.focus_force()
-        self.refresh_mode_indicator()
-        if self.active_view == "maps" and hasattr(self, '_po_win') and self._po_win.winfo_exists():
-            self._sync_po_pos()
-            if self._po_win.state() != "withdrawn":
-                self._po_place_top()
 
     def toggle_visibility(self):
         """Приховати/Показати вікно (F10) — згортання в системний трей"""
@@ -1262,41 +1219,32 @@ class WotAssistantHQ:
         self._sync_po_pos()
         self._po_place_top()
 
+    def _text_input_focused(self):
+        """True when a text-entry widget owns the focus (typing must not resize)."""
+        try:
+            widget = self.root.focus_get()
+        except Exception:
+            return False
+        if widget is None:
+            return False
+        try:
+            return widget.winfo_class() in ("Entry", "TEntry", "Text",
+                                            "Spinbox", "TSpinbox",
+                                            "Combobox", "TCombobox")
+        except Exception:
+            return False
+
     def _handle_ctrl_up(self):
+        if self._text_input_focused():
+            return
         if hasattr(self, 'drawing_palette') and self.drawing_palette.state() != 'withdrawn' and self.drawing_palette.is_in_edit_mode():
             self.painter.resize_selected(1)
         else:
             self.win_mgr.resize_up_hotkey()
 
     def _handle_ctrl_down(self):
-        if hasattr(self, 'drawing_palette') and self.drawing_palette.state() != 'withdrawn' and self.drawing_palette.is_in_edit_mode():
-            self.painter.resize_selected(-1)
-        else:
-            self.win_mgr.resize_down_hotkey()
-
-    def _handle_up_key_noctrl(self):
-        if not self.win_mgr.format_mode_enabled:
+        if self._text_input_focused():
             return
-        try:
-            import keyboard as _kb
-            if _kb.is_pressed('ctrl'):
-                return
-        except:
-            pass
-        if hasattr(self, 'drawing_palette') and self.drawing_palette.state() != 'withdrawn' and self.drawing_palette.is_in_edit_mode():
-            self.painter.resize_selected(1)
-        else:
-            self.win_mgr.resize_up_hotkey()
-
-    def _handle_down_key_noctrl(self):
-        if not self.win_mgr.format_mode_enabled:
-            return
-        try:
-            import keyboard as _kb
-            if _kb.is_pressed('ctrl'):
-                return
-        except:
-            pass
         if hasattr(self, 'drawing_palette') and self.drawing_palette.state() != 'withdrawn' and self.drawing_palette.is_in_edit_mode():
             self.painter.resize_selected(-1)
         else:
@@ -2844,22 +2792,11 @@ class WotAssistantHQ:
     def bind_events(self):
         keyboard.add_hotkey('F1', lambda: self.safe_execute(self.help_manager.toggle_overlay))
         keyboard.add_hotkey('F10', lambda: self.safe_execute(self.toggle_visibility))  # F10: Показати/Приховати вікно
-        try:
-            keyboard.add_hotkey('f8', lambda: self.safe_execute(self.toggle_formatting_mode), suppress=False)
-        except Exception as e:
-            print(f"[HOTKEY] F8 registration failed: {e}")
-        keyboard.add_hotkey('ctrl+right', lambda: self.safe_execute(self.win_mgr.alpha_up_hotkey), suppress=False)
-        keyboard.add_hotkey('ctrl+left', lambda: self.safe_execute(self.win_mgr.alpha_down_hotkey), suppress=False)
-        # Без Ctrl — працюють тільки коли format_mode_enabled (замок відчинено)
-        keyboard.add_hotkey('up', lambda: self.safe_execute(self._handle_up_key_noctrl), suppress=False)
-        keyboard.add_hotkey('down', lambda: self.safe_execute(self._handle_down_key_noctrl), suppress=False)
-        keyboard.add_hotkey('left', lambda: self.safe_execute(self.win_mgr.alpha_down_hotkey), suppress=False)
-        keyboard.add_hotkey('right', lambda: self.safe_execute(self.win_mgr.alpha_up_hotkey), suppress=False)
         keyboard.add_hotkey('ctrl+z', lambda: self.safe_execute(self.painter.ctrl_z_undo), suppress=True)
         keyboard.add_hotkey('ctrl+a', lambda: self.safe_execute(self._toggle_select_all), suppress=True)
         self.root.bind_all("<Control-Up>", lambda e: self._handle_ctrl_up())
         self.root.bind_all("<Control-Down>", lambda e: self._handle_ctrl_down())
-        self.win_mgr.bind_controls(self.top_bar, self.canvas)
+        self.win_mgr.bind_controls(self.top_bar)
 
     def load_logo(self):
         try:
@@ -3164,7 +3101,6 @@ class WotAssistantHQ:
                 safe_x = max(0, (sw - safe_w) // 2)
                 safe_y = max(0, (sh - safe_h) // 2)
                 self.root.geometry(f"{safe_w}x{safe_h}+{safe_x}+{safe_y}")
-                self.root.attributes("-alpha", max(0.1, min(float(self.alpha), 1.0)))
                 self.root.deiconify()
                 self.root.lift()
                 self.root.focus_force()

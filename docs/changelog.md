@@ -2,6 +2,39 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 08.11.2026
+
+- **UI (вікно редагування): прибрано замок F8 і прозорість головного вікна; drag за топбар + пропорційний resize з кута.**
+  - **`window_manager.py`:** видалено `format_mode_enabled`, `_is_ctrl_armed`, `_arm/_disarm_ctrl_controls`, логіку подвійного
+    Ctrl, `_monitor_mouse_drag` (Alt+LMB-монітор), `start/do/stop_win_move` (Ctrl+LMB на канвасі), `_cursor_over_app()`,
+    `set_clickthrough()`/`_update_lock_clickthrough` (мертві з v2.0 — norm-гілки драгу теж), імпорти `mouse`/`threading`/`time`
+    якщо більше не використовуються; нове: `_bind_topbar_drag(top_bar)` (ЛКМ по порожній частині топбара тягне вікно, на
+    кнопках/комбобоксах не спрацьовує), `_create_resize_grip()` + `_on_grip_press/motion/release` (18×18 grip у правому
+    нижньому куті: пропорційний resize, top-left закріплено, `new_h = new_w + get_edit_extra_height()`, мін. ширина =
+    max(500, filter panel), макс. = `max_window_w` + clamp по висоті екрана; під час drag — `_on_canvas_resize()`
+    (дебаунс 200мс), на відпусканні — `_do_canvas_redraw()` + `save_settings()`); `resize_up/down_hotkey` (Ctrl+↑/↓)
+    переписані на той самий top-left anchor без замка, з гардом текстового поля.
+  - **`main.py`:** видалено `toggle_formatting_mode`, `refresh_mode_indicator` + виклик, `_last_mode_hotkey_ts`,
+    F8-хендлери, `_handle_up/down_key_noctrl`, plain arrow-бінди, глобальні Ctrl+←/→ (opacity), `self.alpha`,
+    `alpha_up/down*`, запис `edit_alpha`/`norm_alpha` у `save_settings` (сам ключ у AppData `settings.json` лишається
+    і ігнорується — #1219), `root.attributes("-alpha", ...)`; `get_edit_extra_height()` (висота = ширина + висота панелей).
+  - **`ui_manager.py`:** прибрано `btn_format_lock` (creation + pack).
+  - **Тексти:** `help_system.py` (F8/opacity-рядки → «ЛКМ по топбару — перетягнути», «ЛКМ по правому нижньому куту —
+    змінити розмір»), `map_renderer.py` (no-map екран без F8-іконок і opacity-рядка), `translations.py` (видалено
+    `format_label`, `help_f8`, `help_armed_hint`, `help_ctrl_leftright`/`help_ctrl_left`/`help_ctrl_right`,
+    `help_ctrl_lmb*`; оновлено `h2`, `help_window_resize`, `help_hotkey_*`; додано `help_drag_window`,
+    `help_grip_resize`, `help_hotkey_lmb_corner`; видалено невикористані ключі), `painting_palette.py` (застрялий
+    коментар про refresh_mode_indicator).
+  - **Документація:** `ARCHITECTURE.md`, `STRUCTURE.md` — прибрано F8/`format_mode_enabled`/`_cursor_over_app`/
+    `set_clickthrough`/alpha; додано `_bind_topbar_drag`/`_create_resize_grip`/`get_edit_extra_height`.
+  - **Верифікація (#1471):** AST 7/7 OK; grep за видаленими символами (`format_mode_enabled`, `btn_format_lock`,
+    `_cursor_over_app`, `set_clickthrough`, `alpha_*`, `help_f8`, `toggle_formatting_mode`) — 0 посилань; ізольований
+    Tk-харнесс (temp, не репо) 14/14 PASS (drag топбара, кнопка не тягне, grip min/max/clamp/square/top-left,
+    redraw+save); `test_scheme_coords.py` 14/14; live smoke `python -u main.py` — повний старт, stderr 0 байт,
+    вікно `SM WoT Assistant v2.0.1 Beta` (TkTopLevel, visible=True), чистий вихід, процеси/dev_pid прибрано.
+    **Артефакт середовища:** `.venv\Scripts\python.exe` — shim породжує дочірній процес; вікна Tk належать
+    дочірньому pid → фільтр enum по pid запущеного процесу дає хибне «вікна немає» (пам'ять #2145).
+
 ## 04.11.2026
 
 - **v2.0.1 Beta — оновлення сайту під v2.0 і чистка borderless-попередження.**

@@ -20,10 +20,6 @@ class UIManager:
         # Right side buttons in top_bar (span both rows)
         tk.Frame(self.app.top_bar, width=7, bg="#222").pack(side="right")
 
-        self.app.btn_format_lock = tk.Button(self.app.top_bar, text=chr(0xF023),
-            font=("FontAwesome", 11), bg="#444", fg="#bbbbbb", bd=0, width=3, padx=2,
-            command=lambda: self.app.toggle_formatting_mode(True))
-
         tk.Button(self.app.top_bar, text=chr(0xF00D), bg="#800", fg="white", bd=0,
                   width=3, padx=2, font=("FontAwesome", 11),
                   command=self.app.quit_app).pack(side="right", pady=2)
@@ -36,8 +32,6 @@ class UIManager:
                                            bd=0, width=3, padx=2, font=("FontAwesome", 11),
                                            command=self._show_settings_menu)
         self.app.settings_btn.pack(side="right", padx=5, pady=2)
-
-        self.app.btn_format_lock.pack(side="right", padx=(1,5), pady=2)
 
         # Left button frame spans full height (mode buttons expand with second_row)
         btn_frame = tk.Frame(self.app.top_bar, bg="#222")

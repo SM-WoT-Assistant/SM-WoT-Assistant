@@ -314,14 +314,12 @@ class MapRenderer:
             elif app.mode == "edit":
                 version = config.load_version()
                 app.canvas.create_text(cw//2, ch - 38, text=f"SM WoT Assistant {version}", fill="#ff4500", font=("Arial", 9, "bold"), tags="map")
-                line1 = f"LMB: {app.t('ui', 'help_ctrl_lmb')}"
-                line2 = f"\u2195: {app.t('ui', 'help_ctrl_updown')} | \u2194: {app.t('ui', 'help_ctrl_leftright')}"
+                line1 = f"LMB: {app.t('ui', 'help_drag_window')}"
+                line2 = f"Ctrl + \u2195: {app.t('ui', 'help_ctrl_updown')}"
                 app.canvas.create_text(cw//2, ch - 100, text=line1, fill="#aaaaaa", font=("Arial", 9), tags="map")
                 app.canvas.create_text(cw//2, ch - 72, text=line2, fill="#aaaaaa", font=("Arial", 9), tags="map")
                 h2_frame = tk.Frame(app.canvas, bg="black")
-                tk.Label(h2_frame, text=chr(0xF023), font=("FontAwesome", 11), bg="black", fg="white").pack(side="left")
-                tk.Label(h2_frame, text=chr(0xF09C), font=("FontAwesome", 11), bg="black", fg="white").pack(side="left")
-                tk.Label(h2_frame, text="  " + app.t('ui', 'h2'), font=("Arial", 11, "bold"), bg="black", fg="white").pack(side="left")
+                tk.Label(h2_frame, text=app.t('ui', 'h2'), font=("Arial", 11, "bold"), bg="black", fg="white").pack(side="left")
                 app.canvas.create_window(cw//2, ch - 136, window=h2_frame, tags="map")
             if app.logo_image_object:
                     try:

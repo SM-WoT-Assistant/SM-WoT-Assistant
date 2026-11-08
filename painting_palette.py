@@ -732,8 +732,7 @@ class DrawingPalette(tk.Toplevel):
         status = getattr(self.app, "status_label", None)
         if status is not None:
             if codes:
-                # Запам'ятовуємо текст, щоб повернути його при знятті вибору
-                # (базовий статус — індикатор режиму з refresh_mode_indicator).
+                # Запам'ятовуємо текст, щоб повернути його при знятті вибору.
                 if self._multi_status_saved is None:
                     try:
                         self._multi_status_saved = (
