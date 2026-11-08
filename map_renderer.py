@@ -323,12 +323,18 @@ class MapRenderer:
                 app.canvas.create_window(cw//2, ch - 136, window=h2_frame, tags="map")
             if app.logo_image_object:
                     try:
-                        mw, mh = int(cw * 0.55), ch - 110
+                        # Top-anchored (08.11.2026): the old center-in-window
+                        # placement (10+mh//2, mh=ch-110) left a ~145px empty
+                        # band at the top while the text block hugged the
+                        # bottom. Cap keeps the logo >=20px above the topmost
+                        # bottom text (source line at ch-252).
+                        mw = int(cw * 0.55)
+                        mh = ch - 252 - 20 - 10
                         ratio = app.logo_image_object.height / app.logo_image_object.width
                         lw, lh = mw, int(mw * ratio)
                         if lh > mh: lh = mh; lw = int(lh / ratio)
                         app.logo_img = ImageTk.PhotoImage(app.logo_image_object.resize((lw, lh), Image.Resampling.LANCZOS))
-                        app.canvas.create_image(cw//2, 10 + mh//2, image=app.logo_img, tags="map")
+                        app.canvas.create_image(cw//2, 10 + lh//2, image=app.logo_img, tags="map")
                     except: pass
             app.canvas.create_text(cw//2, ch - 164, text=app.t('ui', 'h1'), fill="white", font=("Arial", 11, "bold"), tags="map")
             app.canvas.create_text(cw//2, ch - 252, text=app.t('ui', 'tactic_maps_source'),

@@ -66,8 +66,8 @@ _g = {
     'elements': None,
     'scheme_name': None,
     'mode': MODE_ALWAYS,
-    'elemScale': 100,   # ModsSettingsAPI slider, percent
-    'schemeOpacity': 80,  # ModsSettingsAPI slider, percent (transparency)
+    'elemScale': 130,  # ModsSettingsAPI slider, percent
+    'schemeOpacity': 70,  # ModsSettingsAPI slider, percent (transparency)
     'alt': False,
     'listeners': False,
     'keys': None,
@@ -487,16 +487,16 @@ def _settings_template(templates):
                          'Hide on Alt - hides while Alt is held.{/BODY}'),
                 width=200),
             templates.createSlider(
-                'Element size', 'elemScale', 100, 50, 200, 5,
+                'Element size', 'elemScale', 130, 50, 200, 5,
                 tooltip=('{HEADER}Scheme element size{/HEADER}{BODY}'
                          'Uniform size factor for all scheme elements'
                          ' on the minimap: 50%..200%, step 5. Positions stay unchanged.{/BODY}'),
                 width=200),
             templates.createSlider(
-                'Scheme opacity', 'schemeOpacity', 80, 0, 100, 5,
+                'Scheme opacity', 'schemeOpacity', 70, 0, 100, 5,
                 tooltip=('{HEADER}Scheme opacity{/HEADER}{BODY}'
                          'Opacity of the scheme on the minimap: 100% - fully'
-                         ' opaque, 0% - invisible. Default: 80%.{/BODY}'),
+                         ' opaque, 0% - invisible. Default: 70%.{/BODY}'),
                 width=200),
         ],
     }
@@ -507,8 +507,8 @@ def _on_settings_changed(linkage, new_settings):
         return
     try:
         _g['mode'] = int(new_settings.get('displayMode', MODE_ALWAYS))
-        _g['elemScale'] = int(new_settings.get('elemScale', 100))
-        _g['schemeOpacity'] = int(new_settings.get('schemeOpacity', 80))
+        _g['elemScale'] = int(new_settings.get('elemScale', 130))
+        _g['schemeOpacity'] = int(new_settings.get('schemeOpacity', 70))
         _apply_visibility()
         view = _g.get('view')
         if view is not None:
@@ -540,8 +540,8 @@ def _load_settings():
         st = g_modsSettingsApi.setModTemplate(
             LINKAGE, template, _on_settings_changed, _on_settings_button)
         _g['mode'] = int(st.get('displayMode', MODE_ALWAYS))
-        _g['elemScale'] = int(st.get('elemScale', 100))
-        _g['schemeOpacity'] = int(st.get('schemeOpacity', 80))
+        _g['elemScale'] = int(st.get('elemScale', 130))
+        _g['schemeOpacity'] = int(st.get('schemeOpacity', 70))
         LOG.info('%s settings registered (mode=%d elemScale=%d%% opacity=%d%%)', TAG,
                  _g['mode'], _g['elemScale'], _g['schemeOpacity'])
     except Exception:
