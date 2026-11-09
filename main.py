@@ -1472,6 +1472,13 @@ class WotAssistantHQ:
         if self.settings.get("last_selected_scheme") != scheme_name:
             self.settings["last_selected_scheme"] = scheme_name
             self.save_settings()
+        if scheme.get('is_base'):
+            # Шлях «canvas вже відповідає» (09.11.2026): es виставлено мовчки —
+            # базова схема показана, тому джерело у статусі, як і на ручному load.
+            self.status_label.config(
+                text="Loaded: %s\n%s wotmapsbyyaya.com/maps" % (
+                    scheme_name, self.t('ui', 'tactic_maps_source')),
+                bg="#1a3322")
         # Якщо точний збіг знайдено не в відображуваній схемі — синхронізуємо
         # комбобокс з реальною власницею canvas (display ≡ es).
         if switched:
@@ -1701,7 +1708,15 @@ class WotAssistantHQ:
                 self.map_var.set(config.MAP_NAMES_EN.get(scheme_map_id, scheme_map_id))
                 self.on_map_select(None)
             scheme_name = scheme.get('scheme_name', scheme.get('map_name', ''))
-            self.status_label.config(text="Loaded: %s" % scheme_name, bg="#1a3322")
+            if scheme.get('is_base'):
+                # Базова схема — два рядки (09.11.2026): статус + напис джерела,
+                # перенесений з екрана-посадки; транзійний, як і решта статусів.
+                self.status_label.config(
+                    text="Loaded: %s\n%s wotmapsbyyaya.com/maps" % (
+                        scheme_name, self.t('ui', 'tactic_maps_source')),
+                    bg="#1a3322")
+            else:
+                self.status_label.config(text="Loaded: %s" % scheme_name, bg="#1a3322")
             self.settings["last_selected_scheme"] = scheme_name
             self.save_settings()
             self._last_valid_scheme_display = sel
@@ -2904,13 +2919,21 @@ class WotAssistantHQ:
 
         self.current_map_eng = None
         self.map_var.set("")
-        self.map_renderer.show_main_splash()
         if hasattr(self, 'painter'):
             self.painter.canvas.delete("painter_obj")
         if hasattr(self, '_po_win') and self._po_win.winfo_exists() and self._po_win.state() != "withdrawn":
             self._po_win.withdraw()
+        # Групові схеми — ДО показу розділу: load_map_list фільтрує карти по групі.
         self._load_group_schemes_from_cache()
         self._startup_complete = True
+        # Пряме відкриття розділу одразу після сплеша (09.11.2026): перший запуск
+        # після встановлення (немає _saved_view) — SETАP, інакше — останній розділ.
+        # Екран-посадка (active_view="") більше не використовується.
+        saved_view = self.settings.get("_saved_view")
+        if saved_view in ("maps", "stats", "ai_stats"):
+            self.ui_mgr.show_view(saved_view)
+        else:
+            self.ui_mgr.show_view("ai_stats")
         if self.active_view == "maps" and hasattr(self, '_po_win') and self._po_win.winfo_exists():
             self.root.after(100, self._finish_startup_overlay)
 

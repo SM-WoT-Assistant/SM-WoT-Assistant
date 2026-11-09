@@ -2,6 +2,46 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 09.11.2026
+
+- **Старт: одразу після лоадінг-сплеша відкривається розділ; екран-посадка (логотип) прибрано.**
+  - **`main.py` (`finish_startup_splash`):** замість `show_main_splash()` — пряме `show_view`:
+    перший запуск після встановлення (у settings.json немає `_saved_view`) → SETАP (`ai_stats`),
+    будь-який наступний запуск → останній відкритий розділ із `_saved_view` (`maps`/`stats`/`ai_stats`);
+    `_load_group_schemes_from_cache()` перенесено ДО показу розділу (фільтр карт по активній групі),
+    `_startup_complete = True` перед `show_view`; наявний `after(100, _finish_startup_overlay)` для
+    `maps` тепер живий. Без таймерів і гардів — перемикання синхронне, у момент показу вікна;
+    трей-старт (ранній return) не зачіпається.
+  - Наслідок: `active_view=""` після windowed-старту більше не існує; `else`-гілку
+    `_restore_from_tray` і `window_manager._on_grip_release` (active_view=="") лишено як запасні
+    (не чіпали). **Відомо:** трей-старт лишає `active_view=""` до розгортання — при першому
+    розгортанні досі показується лого-екран (стара поведінка, поза скоупом цієї задачі).
+  - `show_main_splash()` як рендерер недоторканий: resize-перемальовка, зміна карти, порожній
+    список карт, failsafe.
+- **Статус-бар: «Базові схеми від wotmapsbyyaya.com/maps» при показі базової схеми (два рядки, транзійний).**
+  - **`main.py`:** два місця — `_on_saved_scheme_select_impl` (ручний вибір у комбобоксі) та
+    `_maybe_autoload_displayed_scheme` (шлях «canvas вже відповідає», es виставлено мовчки):
+    якщо `scheme.get('is_base')` → статус `Loaded: X\nБазові схеми від wotmapsbyyaya.com/maps`
+    (bg `#1a3322`), інакше — як раніше (один рядок).
+  - **`painting_palette.py` (`_load_from_folder`, діалог Load):** те саме за `scheme.get('is_base')`
+    (дані з SCHEMES_FILE через `list_schemes_from_db` — поле `is_base` зберігається).
+  - **`map_renderer.py` (`show_main_splash`):** видалено блок джерела/лінка (create_text
+    `tactic_maps_source`, `link_item` + підкреслення, 3 × `tag_bind("site_link")`) + `import webbrowser`
+    (більше не вживається в файлі); логотип/версія/дисклеймер недоторкані. Кликабельний лінк у меню
+    шестерінки (`ui_manager.py:442`, `make_link`) — без змін. Ключ `tactic_maps_source` + uk-оверрайд
+    «Базові схеми від» (#2151) переиспользовано як є — статус українською без Google.
+- **Документація:** `ARCHITECTURE.md` (Key Characteristics, Application Logic Contains, Startup Flow п.12),
+  `STRUCTURE.md` (рядок main.py).
+- **Верифікація (#1471):** AST 3/3 OK (main, map_renderer, painting_palette); grep: `site_link`/`webbrowser`
+  у map_renderer = 0; `tactic_maps_source` — main×2, palette×1, translations×2 (map_renderer нема);
+  `show_main_splash` — лише edge-виклики (resize/restore/map-change/failsafe/empty-list/grip), стартовий
+  виклик зник; `test_scheme_coords.py` 14/14; live smoke (`python -u main.py`, 2-й запуск,
+  `_saved_view=maps`): одразу після сплеша — **MAPS з першою картою (Берлін)**, статус-бар з двома
+  рядками («Loaded: Berlin [Standard]» + «Базові схеми від wotmapsbyyaya.com/maps»), stderr порожній;
+  процеси/dev_pid/temp прибрано. **Артефакт захоплення (для майбутніх смоків):** оверлей `_po_win`
+  несе саму назву, що й root — EnumWindows+CopyFromScreen за першим збігом назви захоплює оверлей
+  (канва 760×760 без хрома); повне вікно — через `PrintWindow(PW_RENDERFULLCONTENT)` root-а (760×901).
+
 ## 08.11.2026
 
 - **UI (вікно редагування): прибрано замок F8 і прозорість головного вікна; drag за топбар + пропорційний resize з кута.**

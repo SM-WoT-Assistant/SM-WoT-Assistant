@@ -1,6 +1,5 @@
 import os
 import tkinter as tk
-import webbrowser
 from PIL import Image, ImageTk
 import config
 
@@ -316,13 +315,14 @@ class MapRenderer:
                 app.canvas.create_text(cw//2, ch - 52, text=f"SM WoT Assistant {version}", fill="#ff4500", font=("Arial", 9, "bold"), tags="map")
             if app.logo_image_object:
                     try:
-                        # Centered in the free zone above the source line
+                        # Centered in the free zone above the version line
                         # (08.11.2026): the hint rows are gone (the window
                         # behaves like a normal Windows window), so the logo
                         # sits in the vertical middle of the space between the
-                        # top bar and the source line (ch-252); a true window
-                        # center would collide with that line. The cap keeps
-                        # >=20px margins inside the zone at small heights.
+                        # top bar and the legacy ch-252 boundary; a true window
+                        # center would collide with the version/disclaimer
+                        # block. The cap keeps >=20px margins inside the zone
+                        # at small heights.
                         mw = int(cw * 0.55)
                         mh = ch - 252 - 40
                         ratio = app.logo_image_object.height / app.logo_image_object.width
@@ -331,20 +331,8 @@ class MapRenderer:
                         app.logo_img = ImageTk.PhotoImage(app.logo_image_object.resize((lw, lh), Image.Resampling.LANCZOS))
                         app.canvas.create_image(cw//2, (ch - 252)//2, image=app.logo_img, tags="map")
                     except: pass
-            app.canvas.create_text(cw//2, ch - 252, text=app.t('ui', 'tactic_maps_source'),
-                fill="#888888", font=("Arial", 12), tags="map")
-            link_item = app.canvas.create_text(cw//2, ch - 234, text="wotmapsbyyaya.com/maps",
-                fill="#66aaff", font=("Arial", 10), tags=("map", "site_link"))
-            _lb = app.canvas.bbox(link_item)
-            if _lb and _lb[2] > _lb[0]:
-                app.canvas.create_line(_lb[0], _lb[3], _lb[2], _lb[3],
-                                       fill="#66aaff", tags=("map", "site_link"))
-            app.canvas.tag_bind("site_link", "<Button-1>",
-                                lambda e: webbrowser.open("https://wotmapsbyyaya.com/maps"))
-            app.canvas.tag_bind("site_link", "<Enter>", lambda e: app.canvas.config(cursor="hand2"))
-            # Restore the painter's cursor, not a hardcoded "": move-tool keeps "fleur".
-            app.canvas.tag_bind("site_link", "<Leave>", lambda e: app.canvas.config(
-                cursor="fleur" if getattr(getattr(app, 'painter', None), 'active_tool', None) == 'move' else ""))
+            # «Базові схеми від...» перенесено у статус-бар при показі базової
+            # схеми (09.11.2026) — з цього edge-екрана прибрано разом з лінком.
             app.canvas.create_text(cw//2, ch - 26, text=app.t('ui', 'wargaming_disclaimer'),
                 fill="#666666", font=("Arial", 8), tags="map")
             

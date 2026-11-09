@@ -1099,7 +1099,16 @@ class DrawingPalette(tk.Toplevel):
             self.app.data_mgr.save_drawings(self.app.painter.drawings)
             if self.app.current_map_eng == map_id:
                 self.app.painter.redraw()
-            self.app.status_label.config(text=f"Loaded: {scheme.get('map_name', '')}", bg="#1a3322")
+            if scheme.get('is_base'):
+                # Базова схема — два рядки, як у _on_saved_scheme_select_impl
+                # (09.11.2026): статус + напис джерела (транзійний).
+                self.app.status_label.config(
+                    text="Loaded: %s\n%s wotmapsbyyaya.com/maps" % (
+                        scheme.get('map_name', ''),
+                        self.app.t('ui', 'tactic_maps_source')),
+                    bg="#1a3322")
+            else:
+                self.app.status_label.config(text=f"Loaded: {scheme.get('map_name', '')}", bg="#1a3322")
 
     def _choose_publish_action(self):
         self._lift_self()
