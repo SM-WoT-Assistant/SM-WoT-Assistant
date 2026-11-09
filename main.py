@@ -130,8 +130,6 @@ class WotAssistantHQ:
         self._hidden_by_battle = False  # battle: window withdrawn (mod draws on the minimap)
         self._restored_by_battle = False
         self._battle_edit_return = None  # after-id повернення в edit після бою (скасовується при новому бою)
-        self._restore_button = None
-        self._restore_drag_start = {"x": 0, "y": 0}
         self.active_group_id = "public"
         self._cached_groups = {}
         self._group_id_map = {}
@@ -1007,11 +1005,9 @@ class WotAssistantHQ:
                 on_click=self._on_tray_click
             )
         self.root.withdraw()
-        self.root.after(200, self._show_restore_button)
 
     def _restore_from_tray(self):
         """Відновити програму з системного трею"""
-        self._hide_restore_button()
         if self._tray_icon:
             self._tray_icon.remove()
         self._tray_icon = None
@@ -1058,88 +1054,6 @@ class WotAssistantHQ:
     def _on_tray_click(self):
         """Колбек при кліку на іконку в треї"""
         self._restore_from_tray()
-
-    def _show_restore_button(self):
-        if self._restore_button is not None and self._restore_button.winfo_exists():
-            return
-        border_color = "#ffffff"
-        btn = self._restore_button = tk.Toplevel(self.root)
-        btn.overrideredirect(True)
-        btn.attributes("-topmost", True)
-        btn.attributes("-alpha", 0.82)
-        btn.configure(bg=border_color)
-
-        # Load logo
-        logo_img = None
-        if os.path.exists(config.ICON_FILE):
-            try:
-                pil_img = Image.open(config.ICON_FILE).resize((64, 64), Image.LANCZOS)
-                logo_img = ImageTk.PhotoImage(pil_img)
-            except Exception:
-                pass
-
-        cf = tk.Frame(btn, bg="#222")
-        cf.pack(padx=4, pady=4, fill="both", expand=True)
-
-        if logo_img:
-            logo_lbl = tk.Label(cf, image=logo_img, bg="#222")
-            logo_lbl.image = logo_img
-            logo_lbl.pack(pady=(10, 2))
-
-        text_lbl = tk.Label(cf, text=self.t('ui', 'expand_btn').upper(),
-                            font=("Arial", 9, "bold"), bg="#222", fg="white")
-        text_lbl.pack(pady=(2, 2), padx=16)
-
-        arrow_lbl = tk.Label(cf, text=chr(0xF063),
-                             font=("FontAwesome", 14), bg="#222", fg="#ffaa00")
-        arrow_lbl.pack(pady=(2, 4), padx=16)
-
-        def _drag_start(event):
-            self._restore_drag_start["x"] = event.x_root
-            self._restore_drag_start["y"] = event.y_root
-            self._restore_drag_start["ox"] = event.x_root
-            self._restore_drag_start["oy"] = event.y_root
-
-        def _drag_move(event):
-            dx = event.x_root - self._restore_drag_start["x"]
-            dy = event.y_root - self._restore_drag_start["y"]
-            x = btn.winfo_x() + dx
-            y = btn.winfo_y() + dy
-            btn.geometry(f"+{x}+{y}")
-            self._restore_drag_start["x"] = event.x_root
-            self._restore_drag_start["y"] = event.y_root
-
-        def _drag_release(event):
-            dx = abs(event.x_root - self._restore_drag_start["ox"])
-            dy = abs(event.y_root - self._restore_drag_start["oy"])
-            if dx < 5 and dy < 5:
-                self._hide_restore_button()
-                self._restore_from_tray()
-
-        for w in (cf, logo_lbl if logo_img else cf, text_lbl, arrow_lbl):
-            w.bind("<Button-1>", _drag_start)
-            w.bind("<B1-Motion>", _drag_move)
-            w.bind("<ButtonRelease-1>", _drag_release)
-
-        btn.update_idletasks()
-        rx = self.settings.get("restore_btn_x", 20)
-        ry = self.settings.get("restore_btn_y", 20)
-        btn.geometry(f"+{rx}+{ry}")
-
-
-    def _hide_restore_button(self):
-        if self._restore_button is not None:
-            try:
-                self.settings["restore_btn_x"] = self._restore_button.winfo_x()
-                self.settings["restore_btn_y"] = self._restore_button.winfo_y()
-            except Exception:
-                pass
-            try:
-                self._restore_button.destroy()
-            except Exception:
-                pass
-            self._restore_button = None
-            self.data_mgr.save_json(config.SETTINGS_FILE, self.settings)
 
     def _ensure_edit_focus(self):
         if not self.edit_focus_lock or self.mode != "edit" or self.root.state() == "withdrawn":
@@ -2398,7 +2312,6 @@ class WotAssistantHQ:
 
     def quit_app(self):
         self._sync_running = False
-        self._hide_restore_button()
         if self._tray_icon:
             self._tray_icon.remove()
             self._tray_icon = None

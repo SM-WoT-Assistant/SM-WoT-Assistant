@@ -313,30 +313,24 @@ class MapRenderer:
                 app.canvas.create_text(cw//2, ch//2, text=message, fill="#888888", font=("Arial", 18), tags="map")
             elif app.mode == "edit":
                 version = config.load_version()
-                app.canvas.create_text(cw//2, ch - 38, text=f"SM WoT Assistant {version}", fill="#ff4500", font=("Arial", 9, "bold"), tags="map")
-                line1 = f"LMB: {app.t('ui', 'help_drag_window')}"
-                line2 = f"Ctrl + \u2195: {app.t('ui', 'help_ctrl_updown')}"
-                app.canvas.create_text(cw//2, ch - 100, text=line1, fill="#aaaaaa", font=("Arial", 9), tags="map")
-                app.canvas.create_text(cw//2, ch - 72, text=line2, fill="#aaaaaa", font=("Arial", 9), tags="map")
-                h2_frame = tk.Frame(app.canvas, bg="black")
-                tk.Label(h2_frame, text=app.t('ui', 'h2'), font=("Arial", 11, "bold"), bg="black", fg="white").pack(side="left")
-                app.canvas.create_window(cw//2, ch - 136, window=h2_frame, tags="map")
+                app.canvas.create_text(cw//2, ch - 52, text=f"SM WoT Assistant {version}", fill="#ff4500", font=("Arial", 9, "bold"), tags="map")
             if app.logo_image_object:
                     try:
-                        # Top-anchored (08.11.2026): the old center-in-window
-                        # placement (10+mh//2, mh=ch-110) left a ~145px empty
-                        # band at the top while the text block hugged the
-                        # bottom. Cap keeps the logo >=20px above the topmost
-                        # bottom text (source line at ch-252).
+                        # Centered in the free zone above the source line
+                        # (08.11.2026): the hint rows are gone (the window
+                        # behaves like a normal Windows window), so the logo
+                        # sits in the vertical middle of the space between the
+                        # top bar and the source line (ch-252); a true window
+                        # center would collide with that line. The cap keeps
+                        # >=20px margins inside the zone at small heights.
                         mw = int(cw * 0.55)
-                        mh = ch - 252 - 20 - 10
+                        mh = ch - 252 - 40
                         ratio = app.logo_image_object.height / app.logo_image_object.width
                         lw, lh = mw, int(mw * ratio)
                         if lh > mh: lh = mh; lw = int(lh / ratio)
                         app.logo_img = ImageTk.PhotoImage(app.logo_image_object.resize((lw, lh), Image.Resampling.LANCZOS))
-                        app.canvas.create_image(cw//2, 10 + lh//2, image=app.logo_img, tags="map")
+                        app.canvas.create_image(cw//2, (ch - 252)//2, image=app.logo_img, tags="map")
                     except: pass
-            app.canvas.create_text(cw//2, ch - 164, text=app.t('ui', 'h1'), fill="white", font=("Arial", 11, "bold"), tags="map")
             app.canvas.create_text(cw//2, ch - 252, text=app.t('ui', 'tactic_maps_source'),
                 fill="#888888", font=("Arial", 12), tags="map")
             link_item = app.canvas.create_text(cw//2, ch - 234, text="wotmapsbyyaya.com/maps",
@@ -351,7 +345,7 @@ class MapRenderer:
             # Restore the painter's cursor, not a hardcoded "": move-tool keeps "fleur".
             app.canvas.tag_bind("site_link", "<Leave>", lambda e: app.canvas.config(
                 cursor="fleur" if getattr(getattr(app, 'painter', None), 'active_tool', None) == 'move' else ""))
-            app.canvas.create_text(cw//2, ch - 12, text=app.t('ui', 'wargaming_disclaimer'),
+            app.canvas.create_text(cw//2, ch - 26, text=app.t('ui', 'wargaming_disclaimer'),
                 fill="#666666", font=("Arial", 8), tags="map")
             
         if hasattr(app, 'painter'):

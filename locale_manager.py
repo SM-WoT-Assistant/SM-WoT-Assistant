@@ -139,6 +139,13 @@ class LocaleManager:
         if default is None:
             default = str(key)
         en_val = translations.TRANSLATIONS.get("en", {}).get("ui", {}).get(key, key)
+        # Deterministic per-language overrides (08.11.2026): checked before the
+        # Google/cache path so fixed strings never depend on machine output.
+        # Only languages listed in translations.UI_OVERRIDES are affected;
+        # any other language falls through to the standard translation module.
+        ov = translations.UI_OVERRIDES.get(self.lang, {}).get(key)
+        if ov:
+            return ov
         if self._batch_ui_done:
             val = self.languages.get(self.lang, {}).get("ui", {}).get(key)
             stored_en = self.languages.get("en", {}).get("ui", {}).get(key)

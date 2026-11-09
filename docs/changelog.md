@@ -55,6 +55,30 @@
   - **Верифікація (#1471):** AST OK; live smoke stderr 0 + знімок вікна 760×901: позиція білого тексту логотипу
     421..454 проти розрахунку 420.6..454.1 (якір y10, H=478) — зміна застосована точно.
 
+- **Перший екран + трей: uk-словник винятків, прибрано підказки й popup-вікновідновлення, лого посередині.**
+  - **`translations.py` + `locale_manager.py`:** новий `UI_OVERRIDES` (ключ **лише `uk`** — інші мови йдуть стандартним
+    шляхом через модуль перекладів) з двома значеннями: `tactic_maps_source` → «Базові схеми від» (Google давав
+    «Опорні схеми від») і `wargaming_disclaimer` → «Неофіційний додаток — не пов'язаний, не схвалений і не
+    спонсорований Wargaming.» (без «фан»). `LocaleManager.t_ui` перевіряє `UI_OVERRIDES[self.lang][key]` **перед**
+    кешем/Google — детерміновано, не залежить від зміни EN-джерела. Діє на перший екран, loading-сплеш і F1.
+    Видалено мертві ключі `h1`, `h2`, `expand_btn` (використовувались лише у видаленому коді).
+  - **`map_renderer.py:show_main_splash`:** прибрано всі4 підказкові рядки (`h1` F10, `h2` drag/resize, `line1` LMB,
+    `line2` Ctrl+↑↓) — вікно тепер поводиться як звичайне Windows-вікно; у `elif mode=="edit"` лишився лише version.
+    Лого відцентровано у вільній зоні над «Базові схеми від»: `create_image(cw//2, (ch-252)//2)`, кеп `mh=ch-252-40`
+    (геометричний центр вікна наїжджав би на рядок джерела). Дисклеймер `ch-12`→`ch-26`, version `ch-38`→`ch-52`
+    (однаковий +14 — крок між рядками 26px збережено, нижнє поле ~20px замість ~6).
+  - **`main.py`:** прибрано popup-вікно відновлення з трею: поля `_restore_button`/`_restore_drag_start`,
+    `after(200, _show_restore_button)` у `_minimize_to_tray`, `_hide_restore_button()` у `_restore_from_tray` і
+    `quit_app`, методи `_show_restore_button`/`_hide_restore_button` (82 рядки). Відновлення — одиночний ЛКМ по
+    іконці в треї (`WM_LBUTTONUP` → `_on_tray_click` → `_restore_from_tray`); боєві шляхи `_battle_restore_from_tray`
+    не змінені. Стальні `restore_btn_x/y` у AppData `settings.json` лишаються і ігноруються (#1219).
+  - **Документація:** `ARCHITECTURE.md` (2 згадки `_restore_button` + буллет `t_ui` з `UI_OVERRIDES`), `STRUCTURE.md` (F10).
+  - **Верифікація (#1471):** AST 4/4; grep залишків (`_restore_button|_show_restore_button|_hide_restore_button|
+    _restore_drag_start|expand_btn`, `'h1'|'h2'`) — 0; `UI_OVERRIDES == {uk: …}` assert; live smoke `python -u main.py`
+    — знімок 760×901: «Базові схеми від» ✓, підказок нема ✓, дисклеймер без «фан» і піднято ✓, лого центровано
+    (білий текст468..501 проти розрахунку467.6..501) ✓, stderr 0; додатково `--tray` smoke — stderr 0 (змінений
+    `_minimize_to_tray` без виклику видаленого методу); процеси/dev_pid/temp прибрано.
+
 ## 04.11.2026
 
 - **v2.0.1 Beta — оновлення сайту під v2.0 і чистка borderless-попередження.**

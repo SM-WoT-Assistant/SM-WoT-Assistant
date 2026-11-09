@@ -69,7 +69,6 @@ TRANSLATIONS = {
             "element_copy_none": "No element selected - right-click an element and choose Edit first",
             "element_paste_none": "Clipboard is empty - copy an element with Ctrl+C first",
             "element_pasted": "Element pasted",
-            "expand_btn": "Expand",
             "game_not_found": "Game not found. Set path in Settings -> WoT",
             "group_create": "Create",
             "group_create_desc_label": "Description:",
@@ -101,8 +100,6 @@ TRANSLATIONS = {
             "group_scheme_link": "Group scheme — can be linked for auto-sync",
             "group_schemes": "Group schemes",
             "group_schemes_section_label": "Group Schemes",
-            "h1": "F10: Show/Hide",
-            "h2": "Drag: top bar | Resize: corner",
             "hangar_status": "[HANGAR]",
             "help_btn": "Help (F1)",
             "help_close": "Close (F1)",
@@ -276,4 +273,16 @@ TRANSLATIONS = {
             "yes": "Yes"
         }
     }
+}
+
+# Deterministic per-language UI overrides (08.11.2026): strings that Google
+# translates wrong for Ukrainian or that must not be machine-translated.
+# Checked by LocaleManager.t_ui BEFORE the Google/cache path; only the listed
+# languages are affected - any other language keeps the standard translation
+# module flow (EN source -> Google -> locales.json cache).
+UI_OVERRIDES = {
+    "uk": {
+        "tactic_maps_source": "Базові схеми від",
+        "wargaming_disclaimer": "Неофіційний додаток — не пов'язаний, не схвалений і не спонсорований Wargaming.",
+    },
 }
