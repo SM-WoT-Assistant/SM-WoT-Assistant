@@ -112,8 +112,8 @@ def test_as3_parity():
                        "SmTacticsOverlay.as")
     with open(as3, encoding="utf-8") as f:
         src = f.read()
-    check("T4 AS3 px() = [nx*_size, ny*_size]",
-          "nx * _size" in src and "ny * _size" in src)
+    check("T4 AS3 px() = [nx*_tSize, ny*_tSize]",
+          "nx * _tSize" in src and "ny * _tSize" in src)
     py_mod = os.path.join(ROOT, "mod", "res", "scripts", "client", "gui",
                           "mods", "mod_sm_tactics.py")
     with open(py_mod, encoding="utf-8") as f:

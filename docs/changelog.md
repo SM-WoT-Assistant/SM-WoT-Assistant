@@ -4,6 +4,51 @@
 
 ## 09.11.2026
 
+- **Pre-battle preview: замість вікна редактора перед боєм — картинка мапи зі схемою по центру екрана (з мода); чекбокс переїхав у налаштування мода в ангарі.**
+  - **App, видалення показу редактора (A1/A2):** `main.py` — блоки показу в `on_battle_detected` (2123-2125) та
+    `on_battle_countdown_started` (1261-1263), метод `_battle_restore_from_tray()`, прапорець `_restored_by_battle`
+    (запис у 596 + init у 131/994 + гілка у `on_battle_ended`); `ui_manager.py` — чекбокс `unhide_on_battle` (416);
+    `help_system.py` — два рядки F1; `translations.py` — ключі `unhide_on_battle`, `help_setting_unhide_on_battle`.
+    Ключ `unhide_on_battle` у AppData `settings.json` лишається і ігнорується (#1219). Шлях відновлення з трею
+    (F10 → клік по іконці) і battle auto-restore до редактора після бою (`_return_to_editor_with_map`) — недоторкані.
+  - **App, запис прев'ю (A3):** `main.py:_write_battle_preview_image(map_id, mode)` викликається з
+    `_apply_battle_detection` ПІСЛЯ запису selected_scheme.json: копіює `extracted_maps/<map_id>.png`
+    (Onslaught/comp7_light → `_comp7`-варіант; резолвер виділено в `map_renderer.resolve_map_png_path()`
+    і переиспользується рендерером) у `USER_DATA_DIR/battle_preview.png`, потім пише тег
+    `battle_preview_map.txt` (спочатку png — обірваний запис не матиме застарілого тега); нічого — False.
+  - **Mod py (B1):** налаштування ангару через ModsSettingsAPI: `createCheckbox('Show map with scheme before battle',
+    'previewEnabled', True)` + `createSlider('Preview size', 'previewSize', 60, 30, 100, 5)` (30-100%, крок 5;
+    дефолти йдуть у `_g` разом з elemScale/schemeOpacity). `_maybe_show_preview()` (з `_populate` і
+    `register_and_push`, після `_populate`) — тільки якщо: `previewEnabled`, `ARENA_PERIOD` відомий
+    (`from constants import ARENA_PERIOD` — клас, як у самого гри; fail-open), період ≥ PREBATTLE,
+    `battle_preview_map.txt` збігається з геометрією бою (`_map_matches`), у flashObject є схема і є PNG;
+    штовхає base64 по 16KB-шматках у міст `as_previewChunk` → `as_previewShow(pct)` (py2: `b64encode(str(...))`).
+    Прибирання: опитування `BigWorld.clock().time()` 0.5с — перехід у `ARENA_PERIOD.BATTLE` → `as_previewHide()`,
+    плюс `on_component_unregistered` (наша View) → ховає; після бою без повторного показу (status == BATTLE).
+  - **Mod AS3 (B2, SWF перекомпільовано):** контейнер прев'ю на шар `MainViewContainer.VIEWS` (той самий
+    компонент, що `as_showWarning`; НЕ через game GUI_STAGE — показ не залежить від hangar-стану).
+    API: `as_previewChunk(piece)` (самописний base64-decoder — у цьому клієнті JSON/ byteArray-ліб не було,
+    перевірено по робочим модах) → `as_previewShow(pct)` (Loader.loadBytes → Sprite з картинкою; рамка
+    `side` від `round(pct·w/100)` по центру екрана) → `as_previewHide()`. Рендер схеми поверх — той самий
+    `redraw()`, рефакторинг: `redraw(scheme, size)` (за замовчуванням `_size` — мінімап-шлях не змінився),
+    `px()` множить на поточний таргет `_tSize`; у прев'ю — свій квадрат + свій зовнішній rect.
+  - **Збірка SWF:** Flex SDK у %TEMP% знову випорожнений (`lib/mxmlc.jar` зник — відомий флаконний тулчайник);
+    відновлено повним re-download `apache-flex-sdk-4.16.1-bin.tar.gz` (archive.apache.org, 63MB) +
+    `playerglobal32_0.swc` (fpdownload.macromedia.com) у `frameworks/libs/player/32.0/` + `env.properties`
+    з `env.PLAYERGLOBAL_HOME` — саме він резолвить токен `{playerglobalHome}` у flex-config (без нього mxmlc
+    падає «file "{playerglobalHome}/32.0/playerglobal.swc" not found»). Результат: SWF 275744 bytes, version 36
+    (3 попередження — давні Array-коерції у `drawPoiRow`, не помилки), wotmod 300.4 KB (3 entry, STORE, pyc 03F3).
+  - **Тест-контракт:** `test_scheme_coords.py` T4 оновлено під нову формулу `px()` (`nx*_tSize` замість
+    `nx*_size` — семантика та сама: `_tSize` за замовчуванням = `_size`, прев'ю передає свій квадрат);
+    `docs/scheme-coords.md` (таблиця + секція «Мод на мінімапі») синхронізовано.
+  - **Документація:** `ARCHITECTURE.md` (Battle Detection Flow п.2/п.4 — запис прев'ю, без відновлення редактора),
+    `STRUCTURE.md` (рядок main.py).
+  - **Верифікація (#1471):** grep залишків (`unhide_on_battle|_battle_restore_from_tray|_restored_by_battle|restore_btn_`
+    по *.py) = 0; PY AST мода OK; юніт `_write_battle_preview_image` — 3/3 ALL OK (стандарт/comp7/немає мапи → False);
+    `build_mod.py` — SWF + pyc; live smoke (`python -u main.py`): вікно `SM WoT Assistant v2.0.1 Beta`, stderr
+    порожній, чисте вбивство дерева, dev_pid прибраний (atexit); `test_scheme_coords` 14/14. Внутрішньоігровий
+    тест (показ/приховування прев'ю, слайдер розміру) — за користувачем.
+
 - **Старт: одразу після лоадінг-сплеша відкривається розділ; екран-посадка (логотип) прибрано.**
   - **`main.py` (`finish_startup_splash`):** замість `show_main_splash()` — пряме `show_view`:
     перший запуск після встановлення (у settings.json немає `_saved_view`) → SETАP (`ai_stats`),

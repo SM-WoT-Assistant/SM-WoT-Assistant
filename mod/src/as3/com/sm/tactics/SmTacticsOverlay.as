@@ -1,6 +1,8 @@
 package com.sm.tactics
 {
+    import flash.display.Bitmap;
     import flash.display.DisplayObject;
+    import flash.display.Loader;
     import flash.display.Sprite;
     import flash.text.TextField;
     import flash.text.TextFieldAutoSize;
@@ -8,6 +10,7 @@ package com.sm.tactics
     import flash.text.Font;
     import flash.events.Event;
     import flash.filters.GlowFilter;
+    import flash.utils.ByteArray;
     import flash.utils.setTimeout;
 
     import net.wg.infrastructure.base.AbstractView;
@@ -64,6 +67,24 @@ package com.sm.tactics
         private var _userScale:Number = 1;   // settings slider 50..200%
         private var _userAlpha:Number = 0.8; // settings slider 0..100%, 80% default
 
+        // Pre-battle map preview: screen-centered map image + scheme overlay.
+        // py pushes battle_preview.png as chunked base64, then as_previewShow.
+        private var _pv:Sprite = null;
+        private var _pvImg:Bitmap = null;
+        private var _pvScheme:Sprite = new Sprite();
+        private var _pvBuf:String = "";
+        private var _pvTotal:int = -1;
+        private var _pvRecv:int = 0;
+        private var _pvScalePct:int = 60;
+        private var _pvVisible:Boolean = false;
+        private var _pvPendingShow:Boolean = false;
+        private var _pvNatW:Number = 0;
+        private var _pvNatH:Number = 0;
+        // redraw target/size: default = the minimap layer; the preview passes
+        // its own sprite + side so ONE element renderer draws both scales.
+        private var _tLayer:Sprite = null;
+        private var _tSize:Number = 1;
+
         private static const FA_TREE:String = String.fromCharCode(0xF18C);
         private static const XVM_SCALE:Object = {
             0x2B: 0.7, 0x2C: 0.7, 0x2D: 0.7, 0x2E: 0.7, 0x3A: 0.7, 0x3B: 0.7,
@@ -96,6 +117,7 @@ package com.sm.tactics
 
         override protected function onDispose():void
         {
+            _pvCleanup();
             unsetup();
             super.onDispose();
         }
@@ -697,6 +719,238 @@ package com.sm.tactics
             _warnTf = null;
         }
 
+        // ---------------- pre-battle map preview (screen-centered) ----------------
+        // Contract with mod_sm_tactics.py: chunked base64 payload (frame0 =
+        // b64(frame count) + '|' + data; '|' cannot occur inside base64, so a
+        // piece containing '|' always starts a fresh transfer), then
+        // as_previewShow(pct) / as_previewHide(). Lives on the VIEWS container
+        // (same host as the no-scheme warning), mouseEnabled=false so the
+        // countdown UI stays clickable; python hides it when arena.period
+        // reaches BATTLE (ARENA_PERIOD).
+
+        private function _pvReset():void
+        {
+            _pvBuf = "";
+            _pvTotal = -1;
+            _pvRecv = 0;
+        }
+
+        private function _pvCleanup():void
+        {
+            _pvReset();
+            _pvPendingShow = false;
+            _pvVisible = false;
+            if (_pv != null)
+            {
+                if (_pv.parent != null)
+                {
+                    _pv.parent.removeChild(_pv);
+                }
+                _pv = null;
+            }
+            _pvImg = null;
+        }
+
+        // Hand-rolled base64 - same constraint class as the JSON reader above:
+        // no usable utility ships in this client's AS3.
+        private function _b64decode(s:String):ByteArray
+        {
+            var out:ByteArray = new ByteArray();
+            var buf:int = 0;
+            var nbits:int = 0;
+            for (var i:int = 0; i < s.length; i++)
+            {
+                var c:int = s.charCodeAt(i);
+                var v:int = -1;
+                if (c >= 65 && c <= 90)
+                {
+                    v = c - 65;
+                }
+                else if (c >= 97 && c <= 122)
+                {
+                    v = c - 97 + 26;
+                }
+                else if (c >= 48 && c <= 57)
+                {
+                    v = c - 48 + 52;
+                }
+                else if (c == 43)
+                {
+                    v = 62;
+                }
+                else if (c == 47)
+                {
+                    v = 63;
+                }
+                else
+                {
+                    continue; // '=' padding / whitespace
+                }
+                buf = (buf << 6) | v;
+                nbits += 6;
+                if (nbits >= 8)
+                {
+                    nbits -= 8;
+                    out.writeByte((buf >> nbits) & 0xFF);
+                }
+            }
+            out.position = 0;
+            return out;
+        }
+
+        public function as_previewChunk(piece:String):void
+        {
+            try
+            {
+                var bar:int = piece.indexOf("|");
+                if (bar >= 0)
+                {
+                    _pvTotal = parseInt(piece.substring(0, bar), 10);
+                    if (isNaN(_pvTotal) || _pvTotal <= 0)
+                    {
+                        _pvReset();
+                        return;
+                    }
+                    _pvBuf = piece.substring(bar + 1);
+                    _pvRecv = 1;
+                }
+                else
+                {
+                    if (_pvTotal < 0)
+                    {
+                        return; // stray piece before the header
+                    }
+                    _pvBuf += piece;
+                    _pvRecv++;
+                }
+                if (_pvTotal > 0 && _pvRecv >= _pvTotal)
+                {
+                    _pvDecodeAndLoad();
+                }
+            }
+            catch (e:*)
+            {
+                _pvReset();
+            }
+        }
+
+        private function _pvDecodeAndLoad():void
+        {
+            var bytes:ByteArray = _b64decode(_pvBuf);
+            _pvReset();
+            if (bytes.length == 0)
+            {
+                return;
+            }
+            var loader:Loader = new Loader();
+            loader.contentLoaderInfo.addEventListener(Event.COMPLETE, _pvOnLoaded);
+            loader.loadBytes(bytes);
+        }
+
+        private function _pvOnLoaded(e:Event):void
+        {
+            try
+            {
+                var bmp:Bitmap = (e.target.loader as Loader).content as Bitmap;
+                if (bmp == null)
+                {
+                    return;
+                }
+                if (_pvImg != null && _pvImg.parent != null)
+                {
+                    _pvImg.parent.removeChild(_pvImg);
+                }
+                bmp.smoothing = true;
+                _pvNatW = bmp.width;
+                _pvNatH = bmp.height;
+                _pvImg = bmp;
+                if (_pv != null)
+                {
+                    _pv.addChildAt(_pvImg, 0); // image under the scheme layer
+                }
+                if (_pvPendingShow || (_pvVisible && _pv != null && _pv.parent != null))
+                {
+                    _pvPendingShow = false;
+                    _pvDoShow();
+                }
+            }
+            catch (e2:*)
+            {
+            }
+        }
+
+        public function as_previewShow(pct:int):void
+        {
+            _pvScalePct = (pct < 10) ? 10 : ((pct > 100) ? 100 : pct);
+            if (_pvImg == null)
+            {
+                _pvPendingShow = true; // payload still loading - show on COMPLETE
+                return;
+            }
+            _pvDoShow();
+        }
+
+        public function as_previewHide():void
+        {
+            _pvPendingShow = false;
+            _pvVisible = false;
+            if (_pv != null)
+            {
+                _pv.visible = false;
+            }
+        }
+
+        private function _pvDoShow():void
+        {
+            if (_pvImg == null || _pvNatW <= 0 || _pvNatH <= 0)
+            {
+                return;
+            }
+            var container:MainViewContainer = App.containerMgr.getContainer(
+                LAYER_NAMES.LAYER_ORDER.indexOf(LAYER_NAMES.VIEWS)) as MainViewContainer;
+            if (container == null)
+            {
+                return;
+            }
+            if (_pv == null)
+            {
+                _pv = new Sprite();
+                _pv.mouseEnabled = false;
+                _pv.mouseChildren = false;
+                _pv.addChild(_pvImg);
+                _pv.addChild(_pvScheme);
+            }
+            if (_pv.parent != container)
+            {
+                if (_pv.parent != null)
+                {
+                    _pv.parent.removeChild(_pv);
+                }
+                container.addChild(_pv);
+            }
+            var cw:Number = container.width;
+            var ch:Number = container.height;
+            var side:Number = Math.min(cw, ch) * _pvScalePct / 100.0;
+            if (side < 10)
+            {
+                return;
+            }
+            _pvImg.scaleX = side / _pvNatW;
+            _pvImg.scaleY = side / _pvNatH;
+            _pvImg.x = 0;
+            _pvImg.y = 0;
+            _pvScheme.x = 0;
+            _pvScheme.y = 0;
+            _pvScheme.alpha = _userAlpha;
+            _pv.x = (cw - side) / 2;
+            _pv.y = (ch - side) / 2;
+            _pv.visible = true;
+            _pvVisible = true;
+            // same element renderer as the minimap, drawn at preview scale
+            redraw(_pvScheme, side);
+            container.setChildIndex(_pv, container.numChildren - 1);
+        }
+
         public function as_setUserScale(v:Number):void
         {
             var s:Number = Number(v);
@@ -790,33 +1044,42 @@ package com.sm.tactics
             // scheme coords are normalized over the minimap image (y down) -
             // the same space as entriesContainer content. No flip needed;
             // verified live (flip only required for arena-space coords).
-            return [nx * _size, ny * _size];
+            return [nx * _tSize, ny * _tSize];
         }
 
-        private function redraw():void
+        // target/size default to the minimap layer; the preview passes its own
+        // sprite + preview side so the SAME element renderer draws the scheme
+        // at screen scale (no duplicate draw path to drift).
+        private function redraw(target:Sprite = null, size:Number = -1):void
         {
-            _layer.graphics.clear();
-            while (_layer.numChildren > 0)
+            _tLayer = (target != null) ? target : _layer;
+            _tSize = (size > 0) ? size : _size;
+            _tLayer.graphics.clear();
+            while (_tLayer.numChildren > 0)
             {
-                _layer.removeChildAt(0);
-            }
-            _dbg.graphics.clear();
-
-            if (!_attached)
-            {
-                return;
+                _tLayer.removeChildAt(0);
             }
 
-            if (_debug)
+            if (target == null)
             {
-                _dbg.graphics.lineStyle(2, 0x00FF00, 0.9);
-                _dbg.graphics.drawRect(0, 0, _size, _size);
-                _dbg.graphics.lineStyle(2, 0xFF00FF, 1.0);
-                _dbg.graphics.moveTo(_size / 2 - 10, _size / 2);
-                _dbg.graphics.lineTo(_size / 2 + 10, _size / 2);
-                _dbg.graphics.moveTo(_size / 2, _size / 2 - 10);
-                _dbg.graphics.lineTo(_size / 2, _size / 2 + 10);
-                _drawCalib();
+                _dbg.graphics.clear();
+
+                if (!_attached)
+                {
+                    return;
+                }
+
+                if (_debug)
+                {
+                    _dbg.graphics.lineStyle(2, 0x00FF00, 0.9);
+                    _dbg.graphics.drawRect(0, 0, _size, _size);
+                    _dbg.graphics.lineStyle(2, 0xFF00FF, 1.0);
+                    _dbg.graphics.moveTo(_size / 2 - 10, _size / 2);
+                    _dbg.graphics.lineTo(_size / 2 + 10, _size / 2);
+                    _dbg.graphics.moveTo(_size / 2, _size / 2 - 10);
+                    _dbg.graphics.lineTo(_size / 2, _size / 2 + 10);
+                    _drawCalib();
+                }
             }
 
             if (_elements == null || _elements.length == 0)
@@ -824,7 +1087,7 @@ package com.sm.tactics
                 return;
             }
 
-            var sc:Number = Math.min(_size, _size) / 800.0 * _userScale;
+            var sc:Number = _tSize / 800.0 * _userScale;
             for (var i:int = 0; i < _elements.length; i++)
             {
                 try
@@ -890,9 +1153,9 @@ package com.sm.tactics
             {
                 var p:Object = px(coords[0], coords[1]);
                 var dsz:Number = Math.max(2, num(obj.size, 3) * scEff);
-                _layer.graphics.beginFill(col, 1);
-                _layer.graphics.drawRect(p[0] - dsz, p[1] - dsz, dsz * 2, dsz * 2);
-                _layer.graphics.endFill();
+                _tLayer.graphics.beginFill(col, 1);
+                _tLayer.graphics.drawRect(p[0] - dsz, p[1] - dsz, dsz * 2, dsz * 2);
+                _tLayer.graphics.endFill();
                 return;
             }
 
@@ -908,12 +1171,12 @@ package com.sm.tactics
                 arrowHead(a[0], a[1], b[0], b[1], col, lw);
                 if (type == "marker")
                 {
-                    _layer.graphics.lineStyle(Math.max(1, lw - 1), col, 1);
-                    _layer.graphics.drawCircle(a[0], a[1], r12);
-                    _layer.graphics.lineStyle(0, 0xFFFFFF, 1);
-                    _layer.graphics.beginFill(0xFFFFFF, 1);
-                    _layer.graphics.drawCircle(a[0], a[1], r4);
-                    _layer.graphics.endFill();
+                    _tLayer.graphics.lineStyle(Math.max(1, lw - 1), col, 1);
+                    _tLayer.graphics.drawCircle(a[0], a[1], r12);
+                    _tLayer.graphics.lineStyle(0, 0xFFFFFF, 1);
+                    _tLayer.graphics.beginFill(0xFFFFFF, 1);
+                    _tLayer.graphics.drawCircle(a[0], a[1], r4);
+                    _tLayer.graphics.endFill();
                     if (obj.text)
                     {
                         var mp:Object = markerTextPos(obj, coords, sc);
@@ -1015,8 +1278,8 @@ package com.sm.tactics
 
         private function markerTextPos(obj:Object, coords:Array, sc:Number):Object
         {
-            var cw:Number = _size;
-            var ch:Number = _size;
+            var cw:Number = _tSize;
+            var ch:Number = _tSize;
             if (obj.text_coords != null && obj.text_coords.length >= 2)
             {
                 return px(obj.text_coords[0], obj.text_coords[1]);
@@ -1113,11 +1376,11 @@ package com.sm.tactics
             for (var i:int = 0; i < runs.length; i++)
             {
                 var r:Array = runs[i];
-                _layer.graphics.lineStyle(lw, col, 1);
-                _layer.graphics.moveTo(r[0], r[1]);
+                _tLayer.graphics.lineStyle(lw, col, 1);
+                _tLayer.graphics.moveTo(r[0], r[1]);
                 for (var j:int = 2; j + 1 < r.length; j += 2)
                 {
-                    _layer.graphics.lineTo(r[j], r[j + 1]);
+                    _tLayer.graphics.lineTo(r[j], r[j + 1]);
                 }
             }
         }
@@ -1177,16 +1440,16 @@ package com.sm.tactics
             var basecy:Number = tipy - uy * alen;
             var notchx:Number = tipx - ux * (alen - notch);
             var notchy:Number = tipy - uy * (alen - notch);
-            _layer.graphics.lineStyle(lw, col, 1);
-            _layer.graphics.moveTo(tailx, taily);
-            _layer.graphics.lineTo(tipx, tipy);
-            _layer.graphics.beginFill(col, 1);
-            _layer.graphics.moveTo(tipx, tipy);
-            _layer.graphics.lineTo(basecx + pxn * halfW, basecy + pyn * halfW);
-            _layer.graphics.lineTo(notchx, notchy);
-            _layer.graphics.lineTo(basecx - pxn * halfW, basecy - pyn * halfW);
-            _layer.graphics.lineTo(tipx, tipy);
-            _layer.graphics.endFill();
+            _tLayer.graphics.lineStyle(lw, col, 1);
+            _tLayer.graphics.moveTo(tailx, taily);
+            _tLayer.graphics.lineTo(tipx, tipy);
+            _tLayer.graphics.beginFill(col, 1);
+            _tLayer.graphics.moveTo(tipx, tipy);
+            _tLayer.graphics.lineTo(basecx + pxn * halfW, basecy + pyn * halfW);
+            _tLayer.graphics.lineTo(notchx, notchy);
+            _tLayer.graphics.lineTo(basecx - pxn * halfW, basecy - pyn * halfW);
+            _tLayer.graphics.lineTo(tipx, tipy);
+            _tLayer.graphics.endFill();
         }
 
         private function drawPoiRow(poi:Array, cx:Number, cy:Number,
@@ -1297,7 +1560,7 @@ package com.sm.tactics
             tf.text = text;
             tf.x = cx - tf.textWidth / 2;
             tf.y = cy - tf.textHeight / 2;
-            _layer.addChild(tf);
+            _tLayer.addChild(tf);
         }
     }
 }

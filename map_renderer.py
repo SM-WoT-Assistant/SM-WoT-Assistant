@@ -3,6 +3,26 @@ import tkinter as tk
 from PIL import Image, ImageTk
 import config
 
+
+def map_png_candidates(base_id, ui_mode, base_dir=None):
+    """Candidate extracted_maps PNG paths for a map id.
+
+    Single source of truth for the editor's map load and for the mod's
+    pre-battle preview copy (both must resolve the same battle-mode PNG,
+    e.g. {map}_comp7.png for Onslaught). base_id may carry the raw
+    _comp7_nb suffix — its stripped variants are probed too."""
+    base_dir = base_dir or os.path.join(config.BASE_DIR, "extracted_maps")
+    paths = []
+    if ui_mode in ("Onslaught", "OnslaughtLight"):
+        paths.append(os.path.join(base_dir, f"{base_id}_comp7.png"))
+    paths.append(os.path.join(base_dir, f"{base_id}.png"))
+    if base_id.endswith("_comp7_nb"):
+        stripped = base_id[:-len("_comp7_nb")]
+        paths.append(os.path.join(base_dir, f"{stripped}_comp7.png"))
+        paths.append(os.path.join(base_dir, f"{stripped}.png"))
+    return paths
+
+
 class MapRenderer:
     def __init__(self, app):
         self.app = app
@@ -13,19 +33,10 @@ class MapRenderer:
     def load_and_resize_map(self, cw, ch, use_border=False):
         if not self.app.current_map_eng: return None
 
-        paths = []
         base_id = self._resolve_map_data_id()
         base_dir = os.path.join(config.BASE_DIR, "extracted_maps")
         ui_mode = self.app.selected_battle_mode.get()
-        # Натиск: окрема мінікарта mmap_comp7 → {space_id}_comp7.png
-        # Для _comp7_nb арен свій space pkg і свій mmap_comp7 (назва зберігає суфікс)
-        if ui_mode in ("Onslaught", "OnslaughtLight"):
-            paths.append(os.path.join(base_dir, f"{base_id}_comp7.png"))
-        paths.append(os.path.join(base_dir, f"{base_id}.png"))
-        # Якщо raw nb-арена не має свого comp7 png — базовий comp7 тієї ж мапи
-        if base_id.endswith("_comp7_nb"):
-            paths.append(os.path.join(base_dir, f"{base_id[:-len('_comp7_nb')]}_comp7.png"))
-            paths.append(os.path.join(base_dir, f"{base_id[:-len('_comp7_nb')]}.png"))
+        paths = map_png_candidates(base_id, ui_mode, base_dir)
         for p in paths:
             if os.path.exists(p):
                 try:

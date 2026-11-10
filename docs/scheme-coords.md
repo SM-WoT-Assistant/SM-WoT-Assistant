@@ -51,17 +51,19 @@
 | Групові схеми | `painter._group_schemes` → той самий `_render_elements` | НІ |
 | Імпорт/експорт | `tactics_manager.py:export/import_*` | НІ (pass-through) |
 | **Мод Python** | `mod/res/.../mod_sm_tactics.py` | НІ (читає `saved_schemes.json` напряму) |
-| **Мод AS3** | `mod/src/.../SmTacticsOverlay.as: px()` | НІ (`[nx·_size, ny·_size]`, `_size` = квадрат мінімапи) |
+| **Мод AS3** | `mod/src/.../SmTacticsOverlay.as: px()` | НІ (`[nx·_tSize, ny·_tSize]`, `_tSize` за замовчуванням = `_size` = квадрат мінімапи; прев'ю бою передає свій квадрат) |
 
 **Будь-яка трансформація coords поза `_img_rect()` — порушення контракту.**
 Виняток: one-shot міграція legacy-даних (без `norm`) при завантаженні.
 
 ## Мод на мінімапі
 
-AS3 `px()` множить image-fraction на квадрат `_size` (ширина `flags.width`
-у `minimap.entriesContainer`) — той самий простір, що й редактор.
-Калібровано живцем 05.10.2026 (рамка на сітці ±1px). `text_coords`
-споживаються тим самим `px()`.
+AS3 `px()` множить image-fraction на квадрат поточного рендер-таргета
+`_tSize` — за замовчуванням це `_size` (ширина `flags.width`
+у `minimap.entriesContainer`), а прев'ю перед боєм викликає
+`redraw(_pvScheme, side)` з квадратом прев'ю. Той самий простір, що й
+редактор. Калібровано живцем 05.10.2026 (рамка на сітці ±1px).
+`text_coords` споживаються тим самим `px()`.
 
 ## Верифікація
 

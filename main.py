@@ -128,7 +128,6 @@ class WotAssistantHQ:
         self._tray_icon = None
         self._hidden_by_f10 = False
         self._hidden_by_battle = False  # battle: window withdrawn (mod draws on the minimap)
-        self._restored_by_battle = False
         self._battle_edit_return = None  # after-id повернення в edit після бою (скасовується при новому бою)
         self.active_group_id = "public"
         self._cached_groups = {}
@@ -165,7 +164,6 @@ class WotAssistantHQ:
         self.h = self.w + 160
         
         self._start_to_tray = "--tray" in sys.argv
-        self._unhide_on_battle_var = tk.BooleanVar(value=self.settings.get("unhide_on_battle", True))
         self.auto_update_var = tk.BooleanVar(value=self.settings.get("auto_update", True))
         self._launch_on_game_start_var = tk.BooleanVar(value=self.settings.get("launch_on_game_start", False))
         self._start_minimized_var = tk.BooleanVar(value=self.settings.get("start_minimized", False))
@@ -593,7 +591,6 @@ class WotAssistantHQ:
         else:
             self.settings[f"{prefix}x"] = cx
             self.settings[f"{prefix}y"] = cy
-        self.settings["unhide_on_battle"] = self._unhide_on_battle_var.get()
         self.settings["auto_update"] = self.auto_update_var.get()
         self.settings["launch_on_game_start"] = self._launch_on_game_start_var.get()
         self.settings["start_minimized"] = self._start_minimized_var.get()
@@ -991,7 +988,6 @@ class WotAssistantHQ:
 
     def _minimize_to_tray(self):
         """Згорнути програму в системний трей"""
-        self._restored_by_battle = False
         self._hidden_by_f10 = True
         self._stop_group_sync()
         if hasattr(self, '_po_win') and self._po_win.winfo_exists() and self._po_win.state() != "withdrawn":
@@ -1045,11 +1041,6 @@ class WotAssistantHQ:
             self._po_place_top()
         elif self._hidden_by_battle and hasattr(self, '_po_win') and self._po_win.winfo_exists():
             _win_dbg('show_view: _po_win BLOCKED (battle=%s)' % self._hidden_by_battle)
-
-    def _battle_restore_from_tray(self):
-        """Старт бою з трею: показуємо вікно редагування з картою бою.
-        На відліку вікно ховається — схему в бою малює мод."""
-        self._restore_from_tray()
 
     def _on_tray_click(self):
         """Колбек при кліку на іконку в треї"""
@@ -1255,12 +1246,6 @@ class WotAssistantHQ:
         pass  # Silent
 
     def on_battle_countdown_started(self, map_id, arena_type):
-        # Fallback: якщо arena-виявлення не встигло показати вікно з трею
-        # (загублена/запізніла лінія Loading space), показуємо вікно тут —
-        # перед боєм воно завжди має бути на екрані.
-        if self._hidden_by_f10 and self._unhide_on_battle_var.get():
-            self._restored_by_battle = True
-            self.root.after(0, self._restore_from_tray)
         # Схему в бою малює ТІЛЬКИ мод (мінікарта): вікно застосунку
         # ховається перед самим боєм безумовно. _battle_hide_window сам
         # пропускає випадок, коли вікно вже в треї.
@@ -2041,6 +2026,42 @@ class WotAssistantHQ:
         except Exception as _e:
             _write_dbg('kept existing file (EXC %r)' % (_e,))
 
+    def _write_battle_preview_image(self, raw_map_id, ui_mode):
+        """Копіює PNG мапи бою в battle_preview.png і ставить тег battle_preview_map.txt.
+
+        Мод (mod_sm_tactics) показує це прев'ю зі схемою посеред екрана,
+        коли визначилась мапа бою. Порядок важливий: спочатку png, потім
+        тег — якщо запис png обірветься, старий тег не матиме свіжого файлу
+        (мод перевіряє os.path.getsize проти свого очікуваного розміру).
+        Тег і png пишуться через tmp + os.replace, щоб не було torn read.
+        Повертає True, якщо обидва файли записані."""
+        try:
+            candidates = map_renderer.map_png_candidates(raw_map_id, ui_mode)
+            src = next((p for p in candidates if os.path.exists(p)), None)
+            if not src:
+                print(f"[PREVIEW] no PNG for {raw_map_id!r} ({ui_mode})")
+                return False
+            png_path = os.path.join(config.USER_DATA_DIR, "battle_preview.png")
+            tmp_png = png_path + ".tmp"
+            with open(src, "rb") as fh:
+                data = fh.read()
+            with open(tmp_png, "wb") as fh:
+                fh.write(data)
+            os.replace(tmp_png, png_path)
+            tag = raw_map_id
+            if tag.endswith("_comp7_nb"):
+                tag = tag[:-len("_comp7_nb")]
+            tag_path = os.path.join(config.USER_DATA_DIR, "battle_preview_map.txt")
+            tmp_tag = tag_path + ".tmp"
+            with open(tmp_tag, "w", encoding="utf-8") as fh:
+                fh.write(tag)
+            os.replace(tmp_tag, tag_path)
+            print(f"[PREVIEW] wrote {os.path.basename(src)} -> battle_preview.png tag={tag}")
+            return True
+        except Exception as e:
+            print(f"[PREVIEW] write failed: {e}")
+            return False
+
     def _toggle_select_all(self):
         if self.active_view != "maps":
             return
@@ -2108,6 +2129,9 @@ class WotAssistantHQ:
             # Записати поточну схему для in-game мода
             self._write_selected_scheme_from_combobox()
 
+            # Прев'ю для мода: PNG мапи + тег (мод показує схему перед боєм)
+            self._write_battle_preview_image(map_id, ui_mode)
+
             # Новий бій скасовує відкладене повернення в edit після попереднього бою
             if self._battle_edit_return is not None:
                 try:
@@ -2115,14 +2139,6 @@ class WotAssistantHQ:
                 except Exception:
                     pass
                 self._battle_edit_return = None
-
-            # Battle start: show the EDITOR from the tray (user sequence:
-            # tray -> editor window -> OFF right before the battle (countdown)
-            # -> the mod draws the scheme on the minimap; 03.10.2026).
-            # The countdown handler does the turning off.
-            if self._unhide_on_battle_var.get() and self._hidden_by_f10:
-                self._restored_by_battle = True
-                self._battle_restore_from_tray()
 
             # Освіжити показ схем у редакторі для мапи бою.
             if hasattr(self, 'painter'):
@@ -2147,14 +2163,9 @@ class WotAssistantHQ:
             self._battle_show_window('battle_end')
         self.root.after(0, _redraw_after_battle)
 
-        if self._restored_by_battle:
-            self._restored_by_battle = False
-            self.root.after(200, self._minimize_to_tray)
-            return
-        
         if not self.last_battle_map:
             return
-        
+
         self._battle_edit_return = self.root.after(200, lambda: self._return_to_editor_with_map(self.last_battle_map, self.last_battle_mode, self.last_battle_map_mode))
     
     def _return_to_editor_with_map(self, map_id, mode, map_source_mode=2):

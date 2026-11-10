@@ -197,10 +197,6 @@ class HelpManager:
         r_row(self.app.t('ui', 'btn_delete_group'), self.app.t('ui', 'help_group_delete'))
 
         r_section(self.app.t('ui', 'help_section_settings'))
-        fr_s2 = tk.Frame(right_col, bg=bg)
-        tk.Label(fr_s2, text=chr(0xF14A), font=("FontAwesome", 10), bg=bg, fg="#aaa").pack(side="left")
-        tk.Label(fr_s2, text=" " + self.app.t('ui', 'unhide_on_battle'), font=("Arial", 9, "bold"), bg=bg, fg=hotkey_fg).pack(side="left")
-        r_frow(fr_s2, self.app.t('ui', 'help_setting_unhide_on_battle'))
         fr_s6 = tk.Frame(right_col, bg=bg)
         tk.Label(fr_s6, text=chr(0xF14A), font=("FontAwesome", 10), bg=bg, fg="#aaa").pack(side="left")
         tk.Label(fr_s6, text=" " + self.app.t('ui', 'auto_update'), font=("Arial", 9, "bold"), bg=bg, fg=hotkey_fg).pack(side="left")

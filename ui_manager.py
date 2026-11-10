@@ -413,7 +413,6 @@ class UIManager:
 
         make_btn(self.app.t('ui', 'set_wot_path'), self.app.ask_wot_path)
         sep()
-        make_chk(self.app.t('ui', 'unhide_on_battle'), self.app._unhide_on_battle_var)
         chk_auto_size = make_chk(self.app.t('ui', 'auto_window_size'), self.app._auto_window_size_var)
         chk_auto_size.configure(command=self.app._on_auto_window_size_toggle)
         sep()

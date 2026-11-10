@@ -29,6 +29,7 @@ import sys
 import json
 import logging
 import traceback
+import base64
 
 import BigWorld
 from gui import InputHandler
@@ -52,6 +53,27 @@ LINKAGE = 'sm.wo-tactics'
 SAVED_SCHEMES_FILE = os.path.join(
     os.environ.get('APPDATA', ''), 'SM WoT Assistant', 'saved_schemes.json')
 
+# Pre-battle preview: the program stages battle_preview.png + a map tag in
+# the same AppData folder (written at battle-map detection, png BEFORE tag);
+# this mod pushes the png over the py->AS3 bridge and shows it centered.
+PREVIEW_PNG = os.path.join(
+    os.environ.get('APPDATA', ''), 'SM WoT Assistant', 'battle_preview.png')
+PREVIEW_TAG = os.path.join(
+    os.environ.get('APPDATA', ''), 'SM WoT Assistant', 'battle_preview_map.txt')
+PREVIEW_B64_CHUNK = 64 * 1024  # bridge frame size (bytes of the b64 stream)
+
+try:
+    # Same import the client itself uses (Avatar.pyc: `from constants import
+    # ARENA_PERIOD` at module load). Values from scripts/common/constants.py:699
+    # (extracted from scripts.pkg 09.11.2026): IDLE=0 WAITING=1 PREBATTLE=2
+    # BATTLE=3 AFTERBATTLE=4. Without it the preview has no reliable
+    # battle-start signal - the feature disables itself instead of guessing.
+    from constants import ARENA_PERIOD
+    _BATTLE_PERIOD = int(ARENA_PERIOD.BATTLE)
+except Exception:
+    ARENA_PERIOD = None
+    _BATTLE_PERIOD = None
+
 DEBUG = False  # calibration closed 05.10.2026: frame is on the grid +/-1px
                # (lattice V16/H17 vs frame 16/17); init/scheme/attach logs stay
 
@@ -68,6 +90,11 @@ _g = {
     'mode': MODE_ALWAYS,
     'elemScale': 130,  # ModsSettingsAPI slider, percent
     'schemeOpacity': 70,  # ModsSettingsAPI slider, percent (transparency)
+    'previewEnabled': True,  # ModsSettingsAPI checkbox (pre-battle preview)
+    'previewSize': 60,  # ModsSettingsAPI slider, percent of screen side
+    'preview_shown': False,  # preview currently visible (poll bookkeeping)
+    'preview_gen': 0,  # period-poll generation (stale ticks self-cancel)
+    'preview_send_gen': 0,  # chunk-transfer generation (stale sends cancel)
     'alt': False,
     'listeners': False,
     'keys': None,
@@ -108,6 +135,7 @@ class SmTacticsOverlay(View):
             # Visibility BEFORE diagnostics: a failing debug call must never
             # abort the layer becoming visible (02.10.2026 lesson).
             _apply_visibility()
+            self._maybe_show_preview()
             LOG.info('%s attach=%r ping=%r', TAG,
                      self.flashObject.as_attachInfo(),
                      self.flashObject.as_ping())
@@ -163,6 +191,100 @@ class SmTacticsOverlay(View):
     def as_hideWarning(self):
         self.flashObject.as_hideWarning()
 
+    # Pre-battle preview bridge. View base does NOT auto-forward unknown
+    # as_* attributes to flashObject (as_showWarning lesson, 12.10.2026) -
+    # every callable needs an explicit wrapper like these.
+    def as_previewChunk(self, b64):
+        self.flashObject.as_previewChunk(str(b64))
+
+    def as_previewShow(self, scalePct):
+        self.flashObject.as_previewShow(int(scalePct))
+
+    def as_previewHide(self):
+        self.flashObject.as_previewHide()
+
+    def _maybe_show_preview(self):
+        """Pre-battle map preview: push battle_preview.png over the py->AS3
+        bridge (chunked base64) and show it screen-centered with the scheme.
+
+        Runs only when: settings enabled, ARENA_PERIOD is known, the staged
+        PNG tag matches THIS battle's geometry and the battle has not started.
+        Payload dedup (tag,size,geom) + _g['preview_shown'] - a repeated
+        register_and_push re-shows without re-transferring."""
+        try:
+            if not _g.get('previewEnabled', True):
+                return
+            if _BATTLE_PERIOD is None:
+                LOG.info('%s preview: ARENA_PERIOD unavailable -> off', TAG)
+                return
+            if not os.path.isfile(PREVIEW_PNG) or not os.path.isfile(PREVIEW_TAG):
+                return
+            try:
+                avatar = BigWorld.player()
+            except Exception:
+                avatar = None
+            arena = getattr(avatar, 'arena', None) if avatar is not None else None
+            period = getattr(arena, 'period', None) if arena is not None else None
+            if period is not None and int(period) >= _BATTLE_PERIOD:
+                return  # battle already running - never show into the battle
+            with open(PREVIEW_TAG, 'r') as fh:
+                tag = fh.read().strip()
+            geom, _via = _battle_geometry()
+            if not _map_matches(tag, geom):
+                LOG.info('%s preview: tag=%r geom=%r -> skip', TAG, tag, geom)
+                return
+            size = os.path.getsize(PREVIEW_PNG)
+            payload = (tag, size, geom)
+            with open(PREVIEW_PNG, 'rb') as fh:
+                data = fh.read()
+            if (getattr(self, '_pv_payload', None) == payload
+                    and _g.get('preview_shown')):
+                self.as_previewShow(int(_g.get('previewSize', 60)))
+                return
+            b64 = base64.b64encode(data)
+            n = (len(b64) + PREVIEW_B64_CHUNK - 1) // PREVIEW_B64_CHUNK
+            # frame0 = b64(frame count) + '|' + data... - '|' exists ONLY in
+            # the header (base64 alphabet has none), so the AS3 side treats
+            # any piece containing '|' as the start of a fresh transfer.
+            full = base64.b64encode(str(n)) + '|' + b64
+            self._pv_payload = payload
+            self._pv_full = full
+            self._pv_idx = 0
+            _g['preview_send_gen'] = _g.get('preview_send_gen', 0) + 1
+            gen = _g['preview_send_gen']
+
+            def _send(gen=gen):
+                if _g.get('preview_send_gen') != gen or _g.get('view') is not self:
+                    return
+                idx = self._pv_idx
+                piece = full[idx * PREVIEW_B64_CHUNK:(idx + 1) * PREVIEW_B64_CHUNK]
+                if not piece:
+                    return
+                try:
+                    self.as_previewChunk(piece)
+                except Exception:
+                    LOG.warning('%s preview chunk failed:\n%s', TAG,
+                                traceback.format_exc())
+                    return
+                self._pv_idx = idx + 1
+                if (idx + 1) * PREVIEW_B64_CHUNK < len(full):
+                    BigWorld.callback(0.02, _send)
+                else:
+                    self._pv_full = None
+                    try:
+                        self.as_previewShow(int(_g.get('previewSize', 60)))
+                        _g['preview_shown'] = True
+                        _preview_poll_start()
+                        LOG.info('%s preview shown tag=%r size=%d geom=%r',
+                                 TAG, tag, size, geom)
+                    except Exception:
+                        LOG.warning('%s preview show failed:\n%s', TAG,
+                                    traceback.format_exc())
+
+            _send()
+        except Exception:
+            LOG.warning('%s preview failed:\n%s', TAG, traceback.format_exc())
+
 
 # ---------------- view framework setup (wotstat pattern) ----------------
 
@@ -197,6 +319,7 @@ def on_component_unregistered(event):
     if event.alias != BATTLE_VIEW_ALIASES.MINIMAP:
         return
     _g['should_register'] = False
+    _preview_hide()
     view = _g['view']
     if view is not None:
         try:
@@ -356,6 +479,7 @@ def _start_battle_resolution():
     # right after the correct 'NO SCHEME' decision)
     _g['scheme_name'] = None
     _g['elements'] = None
+    _preview_hide()
     LOG.info('[SM Tactics] battle state cleared')
     _resolve_attempt(15)
 
@@ -471,6 +595,52 @@ def _apply_visibility():
         LOG.warning('%s setVisible failed:\n%s', TAG, traceback.format_exc())
 
 
+# ---------------- pre-battle preview (hide bookkeeping) ----------------
+
+
+def _preview_hide():
+    """Hide the pre-battle preview and stop its period poll.
+
+    Stale poll ticks self-cancel via preview_gen, so calling this twice or
+    from several places is safe."""
+    _g['preview_gen'] = _g.get('preview_gen', 0) + 1
+    if not _g.get('preview_shown'):
+        return
+    _g['preview_shown'] = False
+    view = _g.get('view')
+    if view is not None:
+        try:
+            view.as_previewHide()
+        except Exception:
+            LOG.warning('%s preview hide failed:\n%s', TAG,
+                        traceback.format_exc())
+
+
+def _preview_poll_start():
+    """1s poll: hide the preview as soon as arena.period reaches BATTLE
+    (ARENA_PERIOD.BATTLE - the only reliable battle-start signal)."""
+    _g['preview_gen'] = _g.get('preview_gen', 0) + 1
+    gen = _g['preview_gen']
+
+    def _tick():
+        if _g.get('preview_gen') != gen or not _g.get('preview_shown'):
+            return
+        try:
+            avatar = BigWorld.player()
+        except Exception:
+            avatar = None
+        arena = getattr(avatar, 'arena', None) if avatar is not None else None
+        period = getattr(arena, 'period', None) if arena is not None else None
+        if period is not None and _BATTLE_PERIOD is not None \
+                and int(period) >= _BATTLE_PERIOD:
+            LOG.info('%s preview: period=%s -> hide', TAG, period)
+            _preview_hide()
+            return
+        BigWorld.callback(1.0, _tick)
+
+    BigWorld.callback(1.0, _tick)
+
+
 # ---------------- settings (ModsSettingsAPI soft-dep) ----------------
 
 def _settings_template(templates):
@@ -498,6 +668,18 @@ def _settings_template(templates):
                          'Opacity of the scheme on the minimap: 100% - fully'
                          ' opaque, 0% - invisible. Default: 70%.{/BODY}'),
                 width=200),
+            templates.createCheckbox(
+                'Show map with scheme before battle', 'previewEnabled', True,
+                tooltip=('{HEADER}Pre-battle preview{/HEADER}{BODY}'
+                         'Shows the battle map image with the chosen scheme'
+                         ' centered on screen once the battle map is'
+                         ' detected, until the battle starts.{/BODY}')),
+            templates.createSlider(
+                'Preview size', 'previewSize', 60, 30, 100, 5,
+                tooltip=('{HEADER}Preview size{/HEADER}{BODY}'
+                         'Screen side percentage for the pre-battle map'
+                         ' preview: 30%..100%, step 5. Default: 60%.{/BODY}'),
+                width=200),
         ],
     }
 
@@ -509,6 +691,10 @@ def _on_settings_changed(linkage, new_settings):
         _g['mode'] = int(new_settings.get('displayMode', MODE_ALWAYS))
         _g['elemScale'] = int(new_settings.get('elemScale', 130))
         _g['schemeOpacity'] = int(new_settings.get('schemeOpacity', 70))
+        _g['previewEnabled'] = bool(new_settings.get('previewEnabled', True))
+        _g['previewSize'] = int(new_settings.get('previewSize', 60))
+        if not _g['previewEnabled']:
+            _preview_hide()
         _apply_visibility()
         view = _g.get('view')
         if view is not None:
@@ -542,8 +728,12 @@ def _load_settings():
         _g['mode'] = int(st.get('displayMode', MODE_ALWAYS))
         _g['elemScale'] = int(st.get('elemScale', 130))
         _g['schemeOpacity'] = int(st.get('schemeOpacity', 70))
-        LOG.info('%s settings registered (mode=%d elemScale=%d%% opacity=%d%%)', TAG,
-                 _g['mode'], _g['elemScale'], _g['schemeOpacity'])
+        _g['previewEnabled'] = bool(st.get('previewEnabled', True))
+        _g['previewSize'] = int(st.get('previewSize', 60))
+        LOG.info('%s settings registered (mode=%d elemScale=%d%% opacity=%d%%'
+                 ' preview=%r size=%d%%)', TAG,
+                 _g['mode'], _g['elemScale'], _g['schemeOpacity'],
+                 _g['previewEnabled'], _g['previewSize'])
     except Exception:
         LOG.warning('%s settings registration:\n%s', TAG, traceback.format_exc())
 
