@@ -64,6 +64,20 @@ def _dev_pid_cleanup():
     except Exception:
         pass
 
+_APP_BASE_POINTER = os.path.join(config.USER_DATA_DIR, "app_base_path.txt")
+
+def _write_app_base_pointer():
+    """Повідомляє моду (mod_sm_tactics) шлях бандла: extracted_maps із
+    нього використовується для прев'ю перед боєм. Пише config.BASE_DIR
+    (frozen = _MEIPASS/_internal; з джерела = корінь проєкту) — мод
+    додає extracted_maps сам. Потрібно для portable і запуску з джерела,
+    де ланцюжок реєстр → %LOCALAPPDATA% не спрацьовує."""
+    try:
+        with open(_APP_BASE_POINTER, "w", encoding="utf-8") as f:
+            f.write(config.BASE_DIR)
+    except Exception:
+        pass
+
 
 def _win_dbg(msg):
     """[WIN] battle-hide diagnostics -> file: the desktop terminal is not
@@ -183,6 +197,8 @@ class WotAssistantHQ:
         _write_dev_pid()
         import atexit
         atexit.register(_dev_pid_cleanup)
+        # Вказівник шляху бандла для мода (прев'ю мапи з extracted_maps)
+        _write_app_base_pointer()
         
         # Відновити стан входу — якщо користувач був підключений, підключити автоматично
         if firebase_identity.get_identity() and firebase_identity.get_identity().get("connected"):
@@ -2026,42 +2042,6 @@ class WotAssistantHQ:
         except Exception as _e:
             _write_dbg('kept existing file (EXC %r)' % (_e,))
 
-    def _write_battle_preview_image(self, raw_map_id, ui_mode):
-        """Копіює PNG мапи бою в battle_preview.png і ставить тег battle_preview_map.txt.
-
-        Мод (mod_sm_tactics) показує це прев'ю зі схемою посеред екрана,
-        коли визначилась мапа бою. Порядок важливий: спочатку png, потім
-        тег — якщо запис png обірветься, старий тег не матиме свіжого файлу
-        (мод перевіряє os.path.getsize проти свого очікуваного розміру).
-        Тег і png пишуться через tmp + os.replace, щоб не було torn read.
-        Повертає True, якщо обидва файли записані."""
-        try:
-            candidates = map_renderer.map_png_candidates(raw_map_id, ui_mode)
-            src = next((p for p in candidates if os.path.exists(p)), None)
-            if not src:
-                print(f"[PREVIEW] no PNG for {raw_map_id!r} ({ui_mode})")
-                return False
-            png_path = os.path.join(config.USER_DATA_DIR, "battle_preview.png")
-            tmp_png = png_path + ".tmp"
-            with open(src, "rb") as fh:
-                data = fh.read()
-            with open(tmp_png, "wb") as fh:
-                fh.write(data)
-            os.replace(tmp_png, png_path)
-            tag = raw_map_id
-            if tag.endswith("_comp7_nb"):
-                tag = tag[:-len("_comp7_nb")]
-            tag_path = os.path.join(config.USER_DATA_DIR, "battle_preview_map.txt")
-            tmp_tag = tag_path + ".tmp"
-            with open(tmp_tag, "w", encoding="utf-8") as fh:
-                fh.write(tag)
-            os.replace(tmp_tag, tag_path)
-            print(f"[PREVIEW] wrote {os.path.basename(src)} -> battle_preview.png tag={tag}")
-            return True
-        except Exception as e:
-            print(f"[PREVIEW] write failed: {e}")
-            return False
-
     def _toggle_select_all(self):
         if self.active_view != "maps":
             return
@@ -2128,9 +2108,6 @@ class WotAssistantHQ:
 
             # Записати поточну схему для in-game мода
             self._write_selected_scheme_from_combobox()
-
-            # Прев'ю для мода: PNG мапи + тег (мод показує схему перед боєм)
-            self._write_battle_preview_image(map_id, ui_mode)
 
             # Новий бій скасовує відкладене повернення в edit після попереднього бою
             if self._battle_edit_return is not None:

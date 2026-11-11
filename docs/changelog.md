@@ -2,6 +2,59 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 12.11.2026
+
+- **Фікс прев'ю перед боєм: протокол чанків py→AS3 (заголовок передавався як b64, AS3 чекав десяткове число).**
+  - **Корінь причини (доказ з game.log 11.11 23:54):** py відправляв успішно (`preview shown size=323907`,
+    усі чанки + `as_previewShow` без винятку — методи в SWF є), але картинки не було. `mod_sm_tactics.py:250`
+    шлював заголовок `base64.b64encode(str(n))` (для 7 шматків → `Nw==`), а `SmTacticsOverlay.as` читає його
+    `parseInt(..., 10)` → **NaN** → `_pvReset()` → подальші шматки відкидались → `_pvImg` ніколи не створювався
+    → `as_previewShow` лише ставив `_pvPendingShow` і чекав ніколи не настанний COMPLETE. **Тихо** — у NaN-гілці
+    немає логу. У ba09835 транспорт ніколи не запускався (мод чекав `battle_preview.png`) — сьогодні був перший
+    реальний прогін. Це **не регресія** перепису від 11.11: рядок `b64encode(str(n))` був у HEAD.
+  - **Латентний баг рахунку (чинити разом):** `n` рахувався від `b64`, а шматки ріжуться від `full` (заголовок+b64) —
+    при `len(b64) % 64K` у межах довжини заголовка AS3 отримував на 1 шматок менше → обрізаний payload.
+  - **Фікс (py-only, функціональний):** `full = str(n) + '|' + b64` (десятковий заголовок під `parseInt(...,10)`);
+    `n` — від `len(full)` з фікспоїнт-циклом (довжина заголовка залежить від самого `n`; монотонний, ≤3 ітерацій).
+    AS3-код недоторканий; у `SmTacticsOverlay.as` виправлено лише коментар («b64(frame count)» → «decimal frame count»),
+    щоб коментар не суперечив коду і майбутній «фікс» не розламав протокол знову.
+  - **Верифікація (#1471):** юніт протоколу (temp, точний порт AS3-логіки `parseInt`/лічильник/`'|'`): OLD-заголовок
+    відтворює баг (мертвий) на 324KB і на boundary-випадку, NEW — 4/4 зелений (324KB, boundary `len%CHUNK==0`, 1KB,
+    9-12 шматків з ростом цифр заголовка); AST OK; grep `b64encode(str(` = 0; дизасембл py2.7 pyc: рівно один
+    `b64encode(data)` (старий другий виклик зник); `test_scheme_coords` 14/14; `build_mod.py` — SWF перезібрано
+    (275745, v36) + pyc `03F3` + wotmod 304.7 KB, скопійовано в `mods/2.4.1.1/`.
+  - **Приймання в грі (очікується):** лог `preview shown ... pieces=N` + картинка з'являється. Якщо заголовок виправлено,
+    а картинки нема — наступний крок: `as_previewStatus()` (AS3→py лог стану транспорту).
+
+## 11.11.2026
+
+- **Pre-battle preview переписаний: MOD читає PNG мапи безпосередньо з `extracted_maps/` (AppData writer прибрано).**
+  - **Корінь причини відсутностого прев'ю:** застосунок на машині користувача — старий встановлений EXE від 04.11.2026
+    (в ньому немає `_write_battle_preview_image`, доданого в ba09835), тож ніхто не писав `battle_preview.png`+тег,
+    а мод чекав саме ці файли (`mod:220` тихо виходив). Новий код працює лише при запуску з джерел.
+  - **App (A):** `main.py` — видалено `_write_battle_preview_image()` + виклик з `_apply_battle_detection` (мертвий код
+    на встановленому EXE); при старті пишеться `app_base_path.txt` = `config.BASE_DIR` у `USER_DATA_DIR`
+    (поруч із `_write_dev_pid`) — вказівник для мода.
+  - **Mod (B):** `mod_sm_tactics.py` — `_find_extracted_maps()` (ланцюг: `app_base_path.txt` → реєстр
+    `HKCU\...\App Paths\SM WoT Assistant v*.exe` (пошук за префіксом, ключ версійний) → `%LOCALAPPDATA%` fallback;
+    кеш у `_g`, перевірка isdir); `_preview_png_path(geom)` — кандидати у тому самому порядку, що
+    `MapRenderer.map_png_candidates` (`{geom}_comp7.png` / `{geom}.png` / `_comp7_nb` / glob fallback);
+    comp7 визначається через `arena.arenaType.gameplayName` (`_battle_gameplay()`), а НЕ `geometryName` —
+    Standard і Onslaught ділять одну геометрію (у просторі мапи лежать і `mmap.dds`, і `mmap_comp7.dds`);
+    `_maybe_show_preview` більше не читає `PREVIEW_PNG`/`PREVIEW_TAG` — годує той самий chunked-base64 міст
+    зі знайденого PNG (дедуп по `(png_path, size, geom)`), debug-рядок `preview: geom=… gameplay=… png=…`.
+  - **AS3:** лише коментар у `SmTacticsOverlay.as` (опис транспорту) — SWF-перезбір НЕ потрібен.
+  - **Верифікація (#1471):** AST main.py + мода OK; grep залишків (`PREVIEW_PNG`/`PREVIEW_TAG`/
+    `_write_battle_preview_image`) = 0; py2-тест хелперів проти реального `extracted_maps/` — 9/9 ALL OK
+    (standard/comp7/`_comp7_nb`/fallback+debug-рядок); `build_mod.py` py-only → wotmod 304.6 KB, STORED,
+    pyc magic 03F3, у pyc є `PREVIEW_B64_CHUNK`/`_find_extracted_maps`/`_preview_png_path`/`_battle_gameplay`;
+    `test_scheme_coords.py` 14/14; live smoke — `app_base_path.txt` створено (val = корінь проєкту), stderr без
+    traceback, процеси/dev_pid.txt очищені.
+  - **Обмеження:** прев'ю працює лише поки desktop-програма запущена (мод отримує геометрію бою з `BigWorld`,
+    але вказівник/реєстр — єдине джерело шляху до PNG); portable ZIP без жодного запуску застосунку — без прев'ю.
+    In-game тест (Standard + Натиск) — за користувачем; `[SM Tactics] preview shown` у game.log = успіх,
+    `preview: geom=… png=…` показує фактичний вибір.
+
 ## 09.11.2026
 
 - **Pre-battle preview: замість вікна редактора перед боєм — картинка мапи зі схемою по центру екрана (з мода); чекбокс переїхав у налаштування мода в ангарі.**

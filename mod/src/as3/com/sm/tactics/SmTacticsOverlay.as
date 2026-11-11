@@ -68,7 +68,7 @@ package com.sm.tactics
         private var _userAlpha:Number = 0.8; // settings slider 0..100%, 80% default
 
         // Pre-battle map preview: screen-centered map image + scheme overlay.
-        // py pushes battle_preview.png as chunked base64, then as_previewShow.
+        // py pushes the extracted_maps/<geom>.png (or _comp7) as chunked base64, then as_previewShow.
         private var _pv:Sprite = null;
         private var _pvImg:Bitmap = null;
         private var _pvScheme:Sprite = new Sprite();
@@ -721,8 +721,9 @@ package com.sm.tactics
 
         // ---------------- pre-battle map preview (screen-centered) ----------------
         // Contract with mod_sm_tactics.py: chunked base64 payload (frame0 =
-        // b64(frame count) + '|' + data; '|' cannot occur inside base64, so a
-        // piece containing '|' always starts a fresh transfer), then
+        // DECIMAL frame count + '|' + data - parseInt(...,10) on the AS3
+        // side; '|' cannot occur inside base64, so a piece containing '|'
+        // always starts a fresh transfer), then
         // as_previewShow(pct) / as_previewHide(). Lives on the VIEWS container
         // (same host as the no-scheme warning), mouseEnabled=false so the
         // countdown UI stays clickable; python hides it when arena.period

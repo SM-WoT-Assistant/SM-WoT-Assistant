@@ -53,13 +53,11 @@ LINKAGE = 'sm.wo-tactics'
 SAVED_SCHEMES_FILE = os.path.join(
     os.environ.get('APPDATA', ''), 'SM WoT Assistant', 'saved_schemes.json')
 
-# Pre-battle preview: the program stages battle_preview.png + a map tag in
-# the same AppData folder (written at battle-map detection, png BEFORE tag);
-# this mod pushes the png over the py->AS3 bridge and shows it centered.
-PREVIEW_PNG = os.path.join(
-    os.environ.get('APPDATA', ''), 'SM WoT Assistant', 'battle_preview.png')
-PREVIEW_TAG = os.path.join(
-    os.environ.get('APPDATA', ''), 'SM WoT Assistant', 'battle_preview_map.txt')
+# Pre-battle preview: the mod resolves the map PNG itself from the desktop
+# app's bundle (extracted_maps/ - see _find_extracted_maps) and pushes it
+# over the py->AS3 bridge; no staging files, works without the app running.
+APP_BASE_POINTER = os.path.join(
+    os.environ.get('APPDATA', ''), 'SM WoT Assistant', 'app_base_path.txt')
 PREVIEW_B64_CHUNK = 64 * 1024  # bridge frame size (bytes of the b64 stream)
 
 try:
@@ -95,6 +93,7 @@ _g = {
     'preview_shown': False,  # preview currently visible (poll bookkeeping)
     'preview_gen': 0,  # period-poll generation (stale ticks self-cancel)
     'preview_send_gen': 0,  # chunk-transfer generation (stale sends cancel)
+    'maps_dir': None,  # cached extracted_maps dir (preview image source)
     'alt': False,
     'listeners': False,
     'keys': None,
@@ -204,20 +203,19 @@ class SmTacticsOverlay(View):
         self.flashObject.as_previewHide()
 
     def _maybe_show_preview(self):
-        """Pre-battle map preview: push battle_preview.png over the py->AS3
-        bridge (chunked base64) and show it screen-centered with the scheme.
+        """Pre-battle map preview: resolve this battle's map PNG from the
+        app's extracted_maps (mod-side, no staging files) and push it over
+        the py->AS3 bridge (chunked base64), centered with the scheme.
 
-        Runs only when: settings enabled, ARENA_PERIOD is known, the staged
-        PNG tag matches THIS battle's geometry and the battle has not started.
-        Payload dedup (tag,size,geom) + _g['preview_shown'] - a repeated
+        Runs only when: settings enabled, ARENA_PERIOD is known, a PNG
+        resolves for THIS battle's geometry and the battle has not started.
+        Payload dedup (png,size,geom) + _g['preview_shown'] - a repeated
         register_and_push re-shows without re-transferring."""
         try:
             if not _g.get('previewEnabled', True):
                 return
             if _BATTLE_PERIOD is None:
                 LOG.info('%s preview: ARENA_PERIOD unavailable -> off', TAG)
-                return
-            if not os.path.isfile(PREVIEW_PNG) or not os.path.isfile(PREVIEW_TAG):
                 return
             try:
                 avatar = BigWorld.player()
@@ -227,26 +225,39 @@ class SmTacticsOverlay(View):
             period = getattr(arena, 'period', None) if arena is not None else None
             if period is not None and int(period) >= _BATTLE_PERIOD:
                 return  # battle already running - never show into the battle
-            with open(PREVIEW_TAG, 'r') as fh:
-                tag = fh.read().strip()
             geom, _via = _battle_geometry()
-            if not _map_matches(tag, geom):
-                LOG.info('%s preview: tag=%r geom=%r -> skip', TAG, tag, geom)
+            gameplay = _battle_gameplay()
+            png = _preview_png_path(geom, gameplay)
+            if not png:
+                LOG.info('%s preview: no png geom=%r gameplay=%r -> skip',
+                         TAG, geom, gameplay)
                 return
-            size = os.path.getsize(PREVIEW_PNG)
-            payload = (tag, size, geom)
-            with open(PREVIEW_PNG, 'rb') as fh:
+            LOG.info('%s preview: geom=%r gameplay=%r png=%s',
+                     TAG, geom, gameplay, png)
+            size = os.path.getsize(png)
+            payload = (png, size, geom)
+            with open(png, 'rb') as fh:
                 data = fh.read()
             if (getattr(self, '_pv_payload', None) == payload
                     and _g.get('preview_shown')):
                 self.as_previewShow(int(_g.get('previewSize', 60)))
                 return
             b64 = base64.b64encode(data)
+            # frame0 = DECIMAL frame count + '|' + data... - AS3 reads the
+            # header with parseInt(..., 10), so a b64-wrapped count ("Nw==")
+            # yields NaN and the transfer dies silently (12.11.2026).
+            # '|' exists ONLY in the header (base64 alphabet has none), so the
+            # AS3 side treats any piece containing '|' as a fresh transfer.
+            # n must count pieces of `full` (header included) but the header
+            # length depends on n itself -> iterate to the fixpoint (n only
+            # grows; header grows <=2 digits while capacity jumps one chunk).
             n = (len(b64) + PREVIEW_B64_CHUNK - 1) // PREVIEW_B64_CHUNK
-            # frame0 = b64(frame count) + '|' + data... - '|' exists ONLY in
-            # the header (base64 alphabet has none), so the AS3 side treats
-            # any piece containing '|' as the start of a fresh transfer.
-            full = base64.b64encode(str(n)) + '|' + b64
+            while True:
+                full = str(n) + '|' + b64
+                pieces = (len(full) + PREVIEW_B64_CHUNK - 1) // PREVIEW_B64_CHUNK
+                if pieces == n:
+                    break
+                n = pieces
             self._pv_payload = payload
             self._pv_full = full
             self._pv_idx = 0
@@ -275,8 +286,8 @@ class SmTacticsOverlay(View):
                         self.as_previewShow(int(_g.get('previewSize', 60)))
                         _g['preview_shown'] = True
                         _preview_poll_start()
-                        LOG.info('%s preview shown tag=%r size=%d geom=%r',
-                                 TAG, tag, size, geom)
+                        LOG.info('%s preview shown png=%s size=%d geom=%r',
+                                 TAG, png, size, geom)
                     except Exception:
                         LOG.warning('%s preview show failed:\n%s', TAG,
                                     traceback.format_exc())
@@ -417,6 +428,136 @@ def _map_matches(map_id, geom):
         return False
     return (map_id == geom or map_id.endswith('_' + geom)
             or geom.endswith('_' + map_id))
+
+
+def _find_extracted_maps():
+    """Directory with the app's map PNGs (extracted_maps/), or None.
+
+    Resolution chain (cached after first success):
+    1. app_base_path.txt pointer (written by the app at startup - covers
+       portable installs and running from source);
+    2. HKCU App Paths registry key SM WoT Assistant*.exe (default value =
+       full EXE path) -> dirname -> _internal/extracted_maps;
+    3. %LOCALAPPDATA%/SM WoT Assistant/_internal/extracted_maps (NSIS
+       default InstallDir)."""
+    cached = _g.get('maps_dir')
+    if cached is not None:
+        return cached
+    candidates = []
+    # 1) pointer file written by the desktop app at startup
+    try:
+        if os.path.isfile(APP_BASE_POINTER):
+            with open(APP_BASE_POINTER, 'r') as fh:
+                base = fh.read().strip()
+            if base:
+                candidates.append(os.path.join(base, 'extracted_maps'))
+    except Exception:
+        pass
+    # 2) registry App Paths (HKCU, no admin needed)
+    try:
+        import _winreg
+        key_path = (r'Software\Microsoft\Windows\CurrentVersion'
+                    r'\App Paths')
+        with _winreg.OpenKey(_winreg.HKEY_CURRENT_USER, key_path) as root:
+            i = 0
+            while True:
+                try:
+                    name = _winreg.EnumKey(root, i)
+                except OSError:
+                    break
+                i += 1
+                if not name.lower().startswith('sm wot assistant'):
+                    continue
+                try:
+                    with _winreg.OpenKey(root, name) as sub:
+                        exe, _ = _winreg.QueryValueEx(sub, '')
+                except OSError:
+                    continue
+                if exe:
+                    candidates.append(os.path.join(
+                        os.path.dirname(str(exe).strip('"')),
+                        '_internal', 'extracted_maps'))
+    except Exception:
+        pass
+    # 3) NSIS default install dir
+    try:
+        candidates.append(os.path.join(
+            os.environ.get('LOCALAPPDATA', ''),
+            'SM WoT Assistant', '_internal', 'extracted_maps'))
+    except Exception:
+        pass
+    for d in candidates:
+        try:
+            if d and os.path.isdir(d):
+                _g['maps_dir'] = d
+                LOG.info('%s preview maps dir: %s', TAG, d)
+                return d
+        except Exception:
+            continue
+    LOG.warning('%s preview: extracted_maps dir not found', TAG)
+    return None
+
+
+def _battle_gameplay():
+    """arena.arenaType.gameplayName for THIS battle ('ctf', 'comp7', ...);
+    None when unavailable (the preview then falls back to the geometry
+    check). Same access pattern as _battle_geometry (proven live 08.10);
+    _ArenaTypeSkeleton carries gameplayName (arena_visitor.getGamePlayName)
+    and ARENA_GAMEPLAY_NAMES contains 'comp7' (scripts/common/constants.py)."""
+    try:
+        avatar = BigWorld.player()
+    except Exception:
+        return None
+    arena = getattr(avatar, 'arena', None) if avatar is not None else None
+    if arena is None:
+        return None
+    at_obj = getattr(arena, 'arenaType', None)
+    if at_obj is None:
+        return None
+    gp = getattr(at_obj, 'gameplayName', None)
+    return str(gp) if gp else None
+
+
+def _preview_png_path(geom, gameplay):
+    """Existing extracted_maps PNG for this battle, or None (no preview).
+
+    Mirrors map_renderer.map_png_candidates (single source of truth for
+    the editor and the mod): comp7 battles prefer {geom}_comp7.png;
+    _comp7_nb geometries probe stripped variants too. Short geometry
+    forms ('ensk' vs '06_ensk', both seen live 08.10) fall back to a
+    directory suffix scan."""
+    base_dir = _find_extracted_maps()
+    if not base_dir or not geom:
+        return None
+    is_comp7 = (gameplay == 'comp7') or ('comp7' in str(geom))
+    paths = []
+    if is_comp7:
+        paths.append(os.path.join(base_dir, '%s_comp7.png' % geom))
+    paths.append(os.path.join(base_dir, '%s.png' % geom))
+    if geom.endswith('_comp7_nb'):
+        stripped = geom[:-len('_comp7_nb')]
+        paths.append(os.path.join(base_dir, '%s_comp7.png' % stripped))
+        paths.append(os.path.join(base_dir, '%s.png' % stripped))
+    for p in paths:
+        if os.path.isfile(p):
+            return p
+    # short-form geometry fallback: '*_{geom}.png' in the directory
+    try:
+        suffix = '_%s.png' % geom
+        suffix_c7 = '_%s_comp7.png' % geom
+        plain = None
+        for name in os.listdir(base_dir):
+            if not name.endswith('.png'):
+                continue
+            if is_comp7 and name.endswith(suffix_c7):
+                return os.path.join(base_dir, name)
+            if plain is None and name.endswith(suffix):
+                plain = os.path.join(base_dir, name)
+        if plain:
+            return plain
+    except Exception:
+        pass
+    return None
 
 
 def _pick_scheme(geom):
