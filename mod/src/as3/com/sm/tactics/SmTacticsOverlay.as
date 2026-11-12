@@ -12,6 +12,7 @@ package com.sm.tactics
     import flash.filters.GlowFilter;
     import flash.utils.ByteArray;
     import flash.utils.setTimeout;
+    import flash.utils.getQualifiedClassName;
 
     import net.wg.infrastructure.base.AbstractView;
     import net.wg.data.constants.generated.LAYER_NAMES;
@@ -637,15 +638,16 @@ package com.sm.tactics
             }
             if (!_attached)
             {
-                // Fallback: no battle page/minimap found - attach to the
-                // views container so the warning is at least visible.
-                var container:MainViewContainer = App.containerMgr.getContainer(
-                    LAYER_NAMES.LAYER_ORDER.indexOf(LAYER_NAMES.VIEWS)) as MainViewContainer;
-                if (container != null)
+                // Fallback: no minimap found - attach to the battle page so
+                // the warning is at least visible. NOT the views container:
+                // MainViewContainer.addChild rejects non-IManagedContent
+                // children (same 12.11.2026 rejection as the preview path).
+                var page:BaseBattlePage = getBattlePage();
+                if (page != null)
                 {
                     _size = 455; // known grid size (calibration 05.10.2026)
-                    container.addChild(_dbg);
-                    _dbg.x = (container.width - _size) * 0.5;
+                    page.addChild(_dbg);
+                    _dbg.x = (page.width - _size) * 0.5;
                     _dbg.y = 20;
                     _attached = true; // unsetup() cleans via parent null-checks
                 }
@@ -724,10 +726,10 @@ package com.sm.tactics
         // DECIMAL frame count + '|' + data - parseInt(...,10) on the AS3
         // side; '|' cannot occur inside base64, so a piece containing '|'
         // always starts a fresh transfer), then
-        // as_previewShow(pct) / as_previewHide(). Lives on the VIEWS container
-        // (same host as the no-scheme warning), mouseEnabled=false so the
-        // countdown UI stays clickable; python hides it when arena.period
-        // reaches BATTLE (ARENA_PERIOD).
+        // as_previewShow(pct) / as_previewHide(). Lives on the battle page
+        // (MainViewContainer rejects plain Sprites - IManagedContent only),
+        // mouseEnabled=false so the countdown UI stays clickable; python
+        // hides it when arena.period reaches BATTLE (ARENA_PERIOD).
 
         private function _pvReset():void
         {
@@ -907,9 +909,16 @@ package com.sm.tactics
             {
                 return;
             }
-            var container:MainViewContainer = App.containerMgr.getContainer(
-                LAYER_NAMES.LAYER_ORDER.indexOf(LAYER_NAMES.VIEWS)) as MainViewContainer;
-            if (container == null)
+            // Host MUST be the battle page, NOT the MainViewContainer: that
+            // container is a WG managed container whose addChild rejects any
+            // child that does not implement IManagedContent (game.log
+            // 12.11.2026: "if element of managedContainer is not a ModalBG,
+            // that must implements IManagedContent" - our plain Sprite was
+            // refused and the preview never entered the display list).
+            // BaseBattlePage is a plain View and accepts Sprite children
+            // (same class of host the minimap layers already live in).
+            var page:BaseBattlePage = getBattlePage();
+            if (page == null)
             {
                 return;
             }
@@ -921,16 +930,20 @@ package com.sm.tactics
                 _pv.addChild(_pvImg);
                 _pv.addChild(_pvScheme);
             }
-            if (_pv.parent != container)
+            if (_pv.parent != page)
             {
                 if (_pv.parent != null)
                 {
                     _pv.parent.removeChild(_pv);
                 }
-                container.addChild(_pv);
+                page.addChild(_pv);
             }
-            var cw:Number = container.width;
-            var ch:Number = container.height;
+            // cw/ch measured on the view container (battle page is its
+            // direct child at 0,0 - identical coordinate space).
+            var mc:MainViewContainer = App.containerMgr.getContainer(
+                LAYER_NAMES.LAYER_ORDER.indexOf(LAYER_NAMES.VIEWS)) as MainViewContainer;
+            var cw:Number = (mc != null) ? mc.width : page.width;
+            var ch:Number = (mc != null) ? mc.height : page.height;
             var side:Number = Math.min(cw, ch) * _pvScalePct / 100.0;
             if (side < 10)
             {
@@ -949,7 +962,22 @@ package com.sm.tactics
             _pvVisible = true;
             // same element renderer as the minimap, drawn at preview scale
             redraw(_pvScheme, side);
-            container.setChildIndex(_pv, container.numChildren - 1);
+            page.setChildIndex(_pv, page.numChildren - 1);
+        }
+
+        // Diagnostic for the py status log: proves where the preview landed
+        // and whether it is actually visible (game.log 12.11.2026 debugging).
+        public function as_previewStatus():String
+        {
+            var pclass:String = (_pv != null && _pv.parent != null)
+                ? getQualifiedClassName(_pv.parent) : "none";
+            return "img=" + (_pvImg != null ? 1 : 0)
+                + " parent=" + pclass
+                + " vis=" + (_pvVisible ? 1 : 0)
+                + " shown=" + ((_pv != null && _pv.visible && _pv.parent != null) ? 1 : 0)
+                + " x=" + (_pv != null ? Math.round(_pv.x) : -1)
+                + " y=" + (_pv != null ? Math.round(_pv.y) : -1)
+                + " w=" + (_pvImg != null ? Math.round(_pvImg.width) : -1);
         }
 
         public function as_setUserScale(v:Number):void

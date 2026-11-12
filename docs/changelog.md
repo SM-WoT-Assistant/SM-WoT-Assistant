@@ -25,6 +25,33 @@
     (275745, v36) + pyc `03F3` + wotmod 304.7 KB, скопійовано в `mods/2.4.1.1/`.
   - **Приймання в грі (очікується):** лог `preview shown ... pieces=N` + картинка з'являється. Якщо заголовок виправлено,
     а картинки нема — наступний крок: `as_previewStatus()` (AS3→py лог стану транспорту).
+- **Фікс прев'ю перед боєм #2: AS3-хост покажчика — MainViewContainer відкидає прості Sprite.**
+  - **Корінь причини (доказ game.log 12.11 01:57, Ruinberg):** після фіксу заголовка транспорт спрацював
+    (`preview shown size=357197` о 01:57:39.954), і через 220 мс — **єдина** в лозі помилка
+    `[Scaleform] if element of managedContainer is not a ModalBG, that must implements IManagedContent`.
+    Ланцюг: `as_previewShow` → `_pvImg==null` (loadBytes асинхронний) → `_pvPendingShow` → COMPLETE →
+    `_pvOnLoaded` → `_pvDoShow` → **`container.addChild(_pv)`** (SmTacticsOverlay.as:930). `container` =
+    `MainViewContainer` — WG *managed container*: кожна дитина має реалізовувати `IManagedContent`
+    (або бути ModalBG); наш `_pv` — звичайний `Sprite` → відмова → `_pv` не потрапляє у display list →
+    картинки немає; `catch(e2:*)` у `_pvOnLoaded` ковтає виняток мовчки. Guard `_pvImg == null` у
+    `_pvDoShow` доводить, що **декод base64 + loadBytes успішні** — увесь ланцюг транспорту працює.
+    Кореляція 100%: у боях 11.11 (старий заголовок → AS3 помирав на `parseInt` → `_pvDoShow` ніколи не
+    виконувався) такої помилки нема; перший запуск `_pvDoShow` (12.11 01:57) → помилка зразу. Це **не
+    регресія** фіксу заголовка — він просто вперше відкрив цей латентний баг.
+  - **Фікс (AS3, хост):** `_pvDoShow` тепер додає `_pv` на `getBattlePage()` (`BaseBattlePage` — звичайний
+    View, managed-перевірки немає; той самий клас хостів, що й мінімап-шари) замість `MainViewContainer`;
+    `cw/ch` як і раніше з контейнера (page — прямий син на (0,0), координати збігаються). Старий
+    `as_showWarning` fallback (`container.addChild(_dbg)`) мав **той самий** фізично-мертвий шлях —
+    переведено на page-host. Коментар контракту оновлено.
+  - **Діагностика:** `as_previewStatus():String` (AS3) → py-обгортка + лог `preview status: img=… parent=…
+    vis=… shown=… x/y/w` через 1 с після `preview shown` (обидві гілки показу: повна + dedup). Наступний
+    тест у грі висновковий навіть без картинки: `parent=…BaseBattlePage` + `shown=1` = фікс працює.
+  - **Верифікація (#1471):** py AST OK; grep: `container.addChild` для `_pv`/`_dbg` = 0; `python build_mod.py`
+    (AS3 змінено → SWF-перезбір) — SWF 275926 B v36 (3 попередження давні, код 1035), pyc `03F3`,
+    wotmod 305.8 KB; `test_scheme_coords` 14/14. Доставка в `mods/2.4.1.1/` — **файл заблокований
+    запущеною грою** (WorldOfTanks PID 13872), повтор після закриття гри.
+  - **Приймання в грі (очікується):** немає `IManagedContent` в лозі + `preview status: parent=…BaseBattlePage
+    shown=1` + картинка по центру екрана; ховається на `arena.period == BATTLE` (наявна логіка).
 
 ## 11.11.2026
 

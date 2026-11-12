@@ -202,6 +202,19 @@ class SmTacticsOverlay(View):
     def as_previewHide(self):
         self.flashObject.as_previewHide()
 
+    def as_previewStatus(self):
+        return str(self.flashObject.as_previewStatus())
+
+    def _log_preview_status(self):
+        """1s after preview shown: where AS3 actually put the sprite
+        (host class, visibility, position) - makes an in-game test
+        conclusive even when the picture is not visible."""
+        try:
+            LOG.info('%s preview status: %s', TAG, self.as_previewStatus())
+        except Exception:
+            LOG.warning('%s preview status failed:\n%s', TAG,
+                        traceback.format_exc())
+
     def _maybe_show_preview(self):
         """Pre-battle map preview: resolve this battle's map PNG from the
         app's extracted_maps (mod-side, no staging files) and push it over
@@ -241,6 +254,7 @@ class SmTacticsOverlay(View):
             if (getattr(self, '_pv_payload', None) == payload
                     and _g.get('preview_shown')):
                 self.as_previewShow(int(_g.get('previewSize', 60)))
+                BigWorld.callback(1.0, self._log_preview_status)
                 return
             b64 = base64.b64encode(data)
             # frame0 = DECIMAL frame count + '|' + data... - AS3 reads the
@@ -288,6 +302,7 @@ class SmTacticsOverlay(View):
                         _preview_poll_start()
                         LOG.info('%s preview shown png=%s size=%d geom=%r',
                                  TAG, png, size, geom)
+                        BigWorld.callback(1.0, self._log_preview_status)
                     except Exception:
                         LOG.warning('%s preview show failed:\n%s', TAG,
                                     traceback.format_exc())
