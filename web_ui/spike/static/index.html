@@ -453,6 +453,15 @@ document.getElementById("dragzone").addEventListener("mousedown",e=>{
   window.__SPIKE_DRAG=(window.__SPIKE_DRAG||0)+1;
 });
 
+/* keyboard probe: proves the SHELL routes real keystrokes into the page.
+   e.code (physical key) is layout-independent — under a Ukrainian layout
+   VK_V arrives as e.key='м' (#1671: never rely on keysym/key strings). */
+window.__KEYLOG=[];
+document.addEventListener("keydown",e=>{
+  window.__KEYLOG.push(e.code||e.key);
+  statusEl.textContent="status: key="+(e.code||e.key);
+});
+
 resize();drawPrims(renderLocal(-1,0.5,0.5));
 </script>
 </body>

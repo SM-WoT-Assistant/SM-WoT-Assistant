@@ -63,7 +63,7 @@ CHECKS = [
 # --------------------------------------------------------------------------------------
 # Win32 (argtypes are mandatory on x64 — AGENTS #1776: truncated HWND/args crash)
 # --------------------------------------------------------------------------------------
-u32 = ctypes.windll.user32
+u32 = ctypes.WinDLL("user32", use_last_error=True)   # use_last_error -> real GetLastError
 u32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int,
                              ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
 u32.SetWindowPos.restype = wintypes.BOOL
@@ -212,11 +212,30 @@ def save_result(tag: str, data: dict):
     return path
 
 
-def ask(title: str) -> str:
+def ask(title: str, timeout: float = 300.0) -> str:
+    """Non-blocking question: stdin may be a closed/absent pipe when the runner is
+    detached, and a plain input() would hang the whole checklist forever."""
     try:
-        return input(title + "\n> ").strip()
-    except EOFError:
+        if not sys.stdin.isatty():
+            print(f"  (не інтерактивна консоль — пункт пропущено: {title[:70]}…)")
+            return ""
+    except Exception:  # noqa: BLE001
         return ""
+    box: list[str] = []
+
+    def _read():
+        try:
+            box.append(input(title + "\n> ").strip())
+        except (EOFError, OSError):
+            box.append("")
+
+    t = threading.Thread(target=_read, daemon=True)
+    t.start()
+    t.join(timeout)
+    if not box:
+        print("  (відповідь не надійшла за 300 с — пропускаю пункт)")
+        return ""
+    return box[0]
 
 
 _DONE: dict[str, bool] = {}
@@ -237,7 +256,118 @@ def finish(tag: str, title: str, candidate: str, checks: dict, notes: dict):
 # --------------------------------------------------------------------------------------
 # candidate A — pywebview 6.1 (frameless + on_top, official PyInstaller hook)
 # --------------------------------------------------------------------------------------
-def run_a():
+# --------------------------------------------------------------------------------------
+# synthetic keyboard + in-shell FPS (verify mode: closes the gate without a human)
+# --------------------------------------------------------------------------------------
+def send_keys(vks: list[int]) -> tuple[bool, int]:
+    """SendInput VK codes: 0x56=v, 0x2E=Delete, 0x1B=Escape (both keydown+keyup).
+
+    The INPUT struct MUST carry MOUSEINPUT in the union: on x64 sizeof(INPUT) is 40
+    bytes, not the 32 that a KEYBDINPUT-only union yields — SendInput then rejects
+    cbSize and returns 0 (ERROR_INVALID_PARAMETER)."""
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", ctypes.c_ushort), ("wScan", ctypes.c_ushort),
+                    ("dwFlags", ctypes.c_uint), ("time", ctypes.c_uint),
+                    ("dwExtraInfo", ctypes.c_size_t)]
+
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long),
+                    ("mouseData", ctypes.c_uint), ("dwFlags", ctypes.c_uint),
+                    ("time", ctypes.c_uint), ("dwExtraInfo", ctypes.c_size_t)]
+
+    class INPUT_(ctypes.Union):
+        _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+
+    class INPUT(ctypes.Structure):
+        _anonymous_ = ("u",)
+        _fields_ = [("type", ctypes.c_uint), ("u", INPUT_)]
+
+    if ctypes.sizeof(INPUT) != 40:                      # x64 layout guard
+        return False, -ctypes.sizeof(INPUT)
+
+    # Extended keys need KEYEVENTF_EXTENDEDKEY: VK_DELETE shares scan 0x53 with
+    # NumPad '.', so Chromium sees NumpadDecimal unless the extended bit is set.
+    EXTENDED = {0x2E, 0x2D, 0x24, 0x21, 0x22, 0x23,     # Del Ins Home PgUp PgDn End
+                0x25, 0x26, 0x27, 0x28}                 # arrows
+
+    items: list[INPUT] = []
+    for vk in vks:
+        sc = u32.MapVirtualKeyW(vk, 0)                # explicit scancode, else code=''
+        ext = 0x0001 if vk in EXTENDED else 0
+        for flags in (ext, ext | 0x0002):             # down, then KEYEVENTF_KEYUP
+            i = INPUT(type=1)                        # INPUT_KEYBOARD
+            i.ki.wVk = vk
+            i.ki.wScan = sc
+            i.ki.dwFlags = flags
+            items.append(i)
+    arr = (INPUT * len(items))(*items)
+    sent = u32.SendInput(len(items), ctypes.byref(arr), ctypes.sizeof(INPUT))
+    return sent == len(items), sent
+
+
+def probe_keys(win, hwnd: int) -> tuple[str, str]:
+    """Focus the shell, send V/Del/Esc, read the page's keylog back."""
+    try:
+        win.evaluate_js("window.__KEYLOG=[]")
+    except Exception as exc:  # noqa: BLE001
+        return f"FAIL(js {type(exc).__name__})", ""
+
+    u32.SetForegroundWindow(hwnd)
+    time.sleep(0.4)
+    if u32.GetForegroundWindow() != hwnd:
+        # Windows foreground-lock fallback: the ALT trick unlocks SetForegroundWindow
+        u32.keybd_event(0x12, 0, 0, 0)               # ALT down
+        time.sleep(0.1)
+        u32.SetForegroundWindow(hwnd)
+        u32.keybd_event(0x12, 0, 0x0002, 0)          # ALT up
+        time.sleep(0.4)
+    if u32.GetForegroundWindow() != hwnd:
+        return "FAIL(focus)", "вікно не стало foreground — синтетичні клавіші пішли б не туди"
+
+    ok, sent = send_keys([0x56, 0x2E, 0x1B])         # v, Delete, Escape
+    last_err = ctypes.get_last_error()
+    time.sleep(0.6)
+    log = ""
+    try:
+        log = win.evaluate_js("window.__KEYLOG.join('|')") or ""
+    except Exception as exc:  # noqa: BLE001
+        return f"FAIL(js {type(exc).__name__})", ""
+    keys = [k for k in str(log).split("|") if k]
+    lower = {k.lower() for k in keys}
+    # e.code is the physical key: KeyV / Delete / Escape (layout-independent)
+    good = ok and "keyv" in lower and "delete" in lower and "escape" in lower
+    detail = f"sent={sent}, last_error={last_err}, page saw: {keys!r}"
+    return ("PASS" if good else "FAIL"), detail
+
+
+def probe_fps(win, timeout: float = 40.0) -> str:
+    """Run the page's ALL test inside the REAL shell and return its verdict."""
+    try:
+        win.evaluate_js("(function(){var b=document.getElementById('runBoth');"
+                         "if(!b)return 'nobtn';b.click();return 'started';})()")
+    except Exception as exc:  # noqa: BLE001
+        return f"FAIL(start {type(exc).__name__})"
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        time.sleep(1.0)
+        try:
+            raw = win.evaluate_js(
+                "window.__SPIKE_RESULTS ? JSON.stringify(window.__SPIKE_RESULTS) : null")
+        except Exception:  # noqa: BLE001
+            continue
+        if not raw:
+            continue
+        try:
+            data = json.loads(str(raw))
+        except Exception:  # noqa: BLE001
+            continue
+        b = data.get("b", {}) or {}
+        return (f"rt fps={b.get('fps')} p95={b.get('p95')}ms setup={b.get('setup_ms')}ms"
+                f" | {data.get('verdict')}")
+    return (f"FAIL(timeout — тест не завершився за {int(timeout)} с)")
+
+
+def run_a(verify: bool = False):
     try:
         import webview  # noqa: F401
     except Exception as exc:  # noqa: BLE001
@@ -299,6 +429,26 @@ def run_a():
         except Exception as exc:  # noqa: BLE001
             checks["js_alive"] = f"FAIL({type(exc).__name__})"
 
+        if verify:
+            try:
+                notes["page_js"] = ("e.code" if win.evaluate_js(
+                    "document.documentElement.innerHTML.indexOf('e.code')>=0") else "OLD e.key")
+            except Exception as exc:  # noqa: BLE001
+                notes["page_js"] = f"fail {type(exc).__name__}"
+            st, detail = probe_keys(win, hwnd)
+            checks["hotkeys"] = st
+            notes["hotkeys"] = detail
+            notes["fps_real"] = probe_fps(win)
+            try:
+                finish("a", "A — pywebview", "pywebview 6.1 + WebView2", checks, notes)
+            finally:
+                time.sleep(0.3)
+                try:
+                    win.destroy()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[A] destroy failed: {type(exc).__name__}: {exc}")
+            return
+
         if AUTO:
             checks["hotkeys"] = "manual (auto mode — проганявся без користувача)"
             try:
@@ -324,7 +474,7 @@ def run_a():
         print(f"[A] crashed: {type(exc).__name__}: {exc}")
         checks["js_alive"] = f"FAIL(crash {type(exc).__name__})"
 
-    if AUTO:
+    if AUTO or verify:
         stop_server(True)
         finish("a", "A — pywebview", "pywebview 6.1 + WebView2", checks, notes)
         return
@@ -488,20 +638,33 @@ def report():
         print(line)
     print("-" * (46 + 18 * len(rows)))
     for t in sorted(rows):
-        print(f"{labels[t]:<8} verdict: " +
-              ("SHELL FITS (ручні пункти лишились)" if all(
-                  not str(v).startswith("FAIL") and v != "N/A (нема свого HWND)"
-                  for k, v in rows[t]["checks"].items() if k != "hotkeys")
-               else "перевір уважно — див. пункти FAIL вище"))
+        ns = rows[t].get("notes") or {}
+        if ns:
+            print(f"\n{labels[t]} notes:")
+            for k, v in ns.items():
+                print(f"    {k}: {v}")
+    print()
+    for t in sorted(rows):
+        chk = rows[t]["checks"]
+        fits = all(not str(v).startswith("FAIL") and v != "N/A (нема свого HWND)"
+                   for v in chk.values())
+        manual = [v for v in chk.values() if not str(v).startswith("PASS")]
+        if not fits:
+            verdict = "перевір уважно — див. пункти FAIL вище"
+        elif manual:
+            verdict = f"SHELL FITS ({len(manual)} ручних пунктів)"
+        else:
+            verdict = "SHELL FITS (усі пункти PASS)"
+        print(f"{labels[t]:<8} verdict: {verdict}")
 
 
 if __name__ == "__main__":
     args = [a.lower() for a in sys.argv[1:]] or ["report"]
     for a in args:
-        if a in ("auto", "strip"):      # modifiers, not candidates
+        if a in ("auto", "strip", "verify"):      # modifiers, not candidates
             continue
         if a == "a":
-            run_a()
+            run_a(verify="verify" in args)
         elif a == "b":
             run_b(strip="strip" in args)
         elif a == "c":
