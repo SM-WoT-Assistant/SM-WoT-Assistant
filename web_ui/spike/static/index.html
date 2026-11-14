@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Web UI spike — SM WoT Assistant</title>
+<style>
+  :root{--bg:#0d0f12;--panel:#15181d;--panel2:#1b1f26;--line:#2a2f38;
+        --fg:#d7dbe2;--dim:#8b93a1;--acc:#ffaa00;--acc2:#6b4400}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{background:var(--bg);color:var(--fg);
+       font:13px/1.35 "Segoe UI",Roboto,system-ui,sans-serif;overflow:hidden;
+       -webkit-user-select:none;user-select:none}
+  #app{display:flex;flex-direction:column;height:100%}
+
+  /* ---- topbar (Stage 3 structure preview) ---- */
+  #topbar{height:44px;background:var(--panel);border-bottom:1px solid var(--line);
+          display:flex;align-items:center;gap:6px;padding:0 8px;flex:0 0 auto}
+  #topbar .drag{flex:1 1 auto;height:100%}
+  .tb{background:var(--panel2);border:1px solid var(--line);color:var(--fg);
+      padding:5px 9px;border-radius:4px;cursor:pointer;font-size:12px}
+  .tb:hover{border-color:var(--acc)}
+  .tb.on{background:var(--acc2);border-color:var(--acc);color:#fff}
+  .tb.hi{background:#2a2010;border-color:var(--acc);color:var(--acc)}
+  .sep{width:1px;height:22px;background:var(--line);margin:0 3px}
+  select.tb{min-width:130px}
+  #brand{font-weight:600;color:var(--acc);letter-spacing:.4px;padding-right:4px}
+
+  /* ---- body ---- */
+  #mid{flex:1 1 auto;display:flex;min-height:0}
+  #stage{flex:1 1 auto;position:relative;background:#000;min-width:0}
+  #stage canvas{position:absolute;inset:0;width:100%;height:100%}
+
+  /* ---- right vertical palette with expanding sections ---- */
+  #palette{width:216px;flex:0 0 auto;background:var(--panel);
+           border-left:1px solid var(--line);overflow-y:auto;padding:6px}
+  details{border:1px solid var(--line);border-radius:5px;margin-bottom:6px;
+          background:var(--panel2)}
+  details[open]{border-color:var(--acc)}
+  summary{cursor:pointer;padding:7px 9px;font-size:12px;color:var(--fg);
+          list-style:none;display:flex;justify-content:space-between}
+  summary::-webkit-details-marker{display:none}
+  summary::after{content:"+";color:var(--dim)}
+  details[open] summary::after{content:"\2212";color:var(--acc)}
+  .body{padding:4px 8px 9px}
+  .row{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px}
+  .sw{width:22px;height:22px;border-radius:3px;border:1px solid var(--line);cursor:pointer}
+  .sw.on{outline:2px solid var(--acc);outline-offset:1px}
+  .mini{background:var(--panel2);border:1px solid var(--line);color:var(--fg);
+        border-radius:4px;padding:4px 6px;font-size:11px;cursor:pointer}
+  .mini.on{background:var(--acc2);border-color:var(--acc);color:#fff}
+  label{font-size:11px;color:var(--dim);display:flex;align-items:center;gap:5px}
+  input[type=range]{width:100%}
+  .gl{font-family:"XVMSymbol","Segoe UI Symbol",sans-serif;font-size:16px;
+      min-width:30px;height:26px}
+  .fa{font-family:"FontAwesome","Segoe UI Symbol",sans-serif;font-size:15px;
+      min-width:30px;height:26px}
+
+  /* ---- bottom bar ---- */
+  #bottom{height:30px;background:var(--panel);border-top:1px solid var(--line);
+          display:flex;align-items:center;gap:8px;padding:0 10px;flex:0 0 auto;
+          font-size:11px;color:var(--dim)}
+
+  /* ---- test panel ---- */
+  #test{position:absolute;left:10px;top:10px;width:308px;background:rgba(13,15,18,.94);
+        border:1px solid var(--line);border-radius:6px;padding:10px;z-index:5;
+        font-size:12px}
+  #test h3{font-size:12px;color:var(--acc);margin-bottom:6px}
+  #test .out{background:#0a0b0d;border:1px solid var(--line);border-radius:4px;
+             padding:7px;margin-top:7px;white-space:pre;font:11px/1.5 Consolas,monospace;
+             color:#9fe8a0;min-height:96px}
+  #test button{margin-right:5px}
+  #test .hint{color:var(--dim);margin-top:6px;font-size:11px;line-height:1.4}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ============ TOPBAR: view switch + map/scheme controls (Stage 3) ============ -->
+  <div id="topbar">
+    <span id="brand">WoT&nbsp;Assistant</span>
+    <button class="tb" data-view="ai_stats">SETUP</button>
+    <button class="tb on" data-view="maps">MAPS</button>
+    <span class="sep"></span>
+    <select class="tb"><option>105_germany — Berlin</option><option>23_westfeld — Westfield</option></select>
+    <select class="tb"><option>[ Standard ] · base scheme</option><option>New scheme…</option></select>
+    <span class="sep"></span>
+    <button class="tb hi">NEW</button>
+    <button class="tb hi">SAVE</button>
+    <button class="tb hi">LOAD</button>
+    <button class="tb hi">COMMUNITY</button>
+    <div class="drag" id="dragzone" title="drag window here"></div>
+    <span class="sep"></span>
+    <select class="tb" style="min-width:96px"><option>Public</option></select>
+    <button class="tb">&#9881;</button>
+    <button class="tb">&#9723;</button>
+    <button class="tb">&#10005;</button>
+  </div>
+
+  <div id="mid">
+    <div id="stage">
+      <canvas id="cv"></canvas>
+
+      <!-- D2 round-trip measurement (Stage 1) -->
+      <div id="test">
+        <h3>D2 round-trip test — Python owns painting</h3>
+        <label>elements <input id="n" type="number" value="300" min="10" max="2000" style="width:64px"></label>
+        <div class="row" style="margin-top:6px">
+          <button class="mini" id="runLocal">LOCAL</button>
+          <button class="mini" id="runRt">ROUND-TRIP (D2)</button>
+          <button class="mini" id="runNaive">NAIVE</button>
+          <button class="mini" id="runBoth">ALL</button>
+        </div>
+        <div class="out" id="out">ready.</div>
+        <div class="hint">Drag path is synthetic (3 s, time-based circle).
+          LOCAL = JS renders the scene itself (alternative: JS owns painting).
+          ROUND-TRIP = D2 delta protocol: scene uploaded ONCE, per-frame only
+          (idx,u,v) out and only the moved element back; static layer composited
+          locally. NAIVE = full scene + full display list every frame (rejected).
+          60 FPS needs &le;16.7 ms per update.</div>
+      </div>
+    </div>
+
+    <!-- ============ RIGHT VERTICAL PALETTE, EXPANDING SECTIONS (Stage 3) ============ -->
+    <div id="palette">
+      <details open><summary>Tools</summary><div class="body">
+        <div class="row">
+          <button class="mini gl" title="select (V)">V</button>
+          <button class="mini gl" title="move">&#10021;</button>
+          <button class="mini gl" title="marker">&#9678;</button>
+          <button class="mini gl" title="arrow">&#10148;</button>
+          <button class="mini gl" title="brush">&#9998;</button>
+          <button class="mini gl" title="text">T</button>
+          <button class="mini gl" title="POI">&#9733;</button>
+          <button class="mini fa" title="tree">&#xf1bb;</button>
+        </div>
+        <label><input type="checkbox"> arrow start</label>
+        <label><input type="checkbox" checked> arrow end</label>
+      </div></details>
+
+      <details><summary>Classes</summary><div class="body"><div class="row">
+        <button class="mini">LT</button><button class="mini">MT</button>
+        <button class="mini">HT</button><button class="mini">TD</button>
+        <button class="mini">SPG</button>
+      </div></div></details>
+
+      <details><summary>Battle modes</summary><div class="body"><div class="row">
+        <button class="mini on">Standard</button><button class="mini">Encounter</button>
+        <button class="mini">Storm</button><button class="mini">Onslaught</button>
+      </div></div></details>
+
+      <details><summary>Text</summary><div class="body">
+        <input type="text" placeholder="label…" style="width:100%;background:#0a0b0d;
+          border:1px solid var(--line);color:var(--fg);border-radius:4px;padding:5px">
+      </div></details>
+
+      <details><summary>Thickness + size</summary><div class="body">
+        <label>thickness <span id="tv">3</span></label>
+        <input type="range" min="1" max="12" value="3">
+        <div class="row"><button class="mini">ALL</button></div>
+        <label>size <span id="sv">1.0</span></label>
+        <input type="range" min="30" max="300" value="100">
+      </div></details>
+
+      <details open><summary>Color</summary><div class="body"><div class="row" id="swatches"></div></div></details>
+
+      <details><summary>Actions</summary><div class="body"><div class="row">
+        <button class="mini">DELETE</button><button class="mini">CLEAR</button>
+        <button class="mini">UNDO</button>
+      </div></div></details>
+
+      <details><summary>Groups</summary><div class="body">
+        <div class="row"><button class="mini">Create</button><button class="mini">Join</button>
+        <button class="mini">Manage</button></div>
+        <label><input type="checkbox"> linked scheme A</label>
+      </div></details>
+    </div>
+  </div>
+
+  <div id="bottom">
+    <span id="status">status: idle</span>
+    <span style="flex:1"></span>
+    <span>scheme: base / Standard</span><span>·</span><span>elements: <b id="ec">0</b></span>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ------------------------------------------------------------------ elements */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+  t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const COLORS=["#ffaa00","#ff3b30","#34c759","#0a84ff","#ffffff","#ff9f0a",
+              "#bf5af2","#5ac8fa","#ffd60a","#ff375f","#30d158","#64d2ff","#8e8e93"];
+function makeElements(n){
+  const r=mulberry32(1337),els=[];
+  for(let i=0;i<n;i++){
+    const t=r(),type=t<0.15?"marker":(t<0.55?"arrow":(t<0.75?"text":"brush"));
+    const x=r(),y=r(),color=COLORS[(i*7)%COLORS.length];
+    if(type==="marker"||type==="arrow")els.push({type,color,thickness:1+r()*4,scale:0.6+r(),
+      coords:[x,y,x+(r()-0.5)*0.18,y+(r()-0.5)*0.18],text:""});
+    else if(type==="text")els.push({type,color,thickness:2,scale:1,
+      coords:[x,y],text:["north","push","def","A3","hold","flank"][i%6]});
+    else{const c=[x,y];const segs=3+(i%5);
+      for(let s=0;s<segs;s++)c.push(c[c.length-2]+(r()-0.5)*0.10,c[c.length-1]+(r()-0.5)*0.10);
+      els.push({type,color,thickness:2+r()*3,scale:1,coords:c,arrow_end:i%3===0});}
+  }
+  return els;
+}
+let els=makeElements(parseInt(document.getElementById("n").value,10)||300);
+document.getElementById("ec").textContent=els.length;
+
+/* ------------------------------------------------------------------ geometry */
+const DASH_ON=2.6,DASH_OFF=1.5;
+function dashSegments(pts,on,off){
+  // explicit runs, same rule as painter.py (Tk -dash is unreliable, #2009)
+  if(pts.length<2)return pts.length?[pts]:[];
+  const runs=[];let cur=[],onRun=true,left=on;
+  for(let i=1;i<pts.length;i++){
+    const [x1,y1]=pts[i-1],[x2,y2]=pts[i];
+    const seg=Math.hypot(x2-x1,y2-y1); if(seg<=0)continue;
+    const ux=(x2-x1)/seg,uy=(y2-y1)/seg; let pos=0;
+    while(pos<seg-1e-9){
+      const take=Math.min(left,seg-pos);
+      if(onRun){
+        if(!cur.length)cur.push([x1+ux*pos,y1+uy*pos]);
+        cur.push([x1+ux*(pos+take),y1+uy*(pos+take)]);
+      }
+      pos+=take;left-=take;
+      if(left<=1e-9){
+        if(onRun){if(cur.length>1)runs.push(cur);cur=[];}
+        onRun=!onRun;left=onRun?on:off;
+      }
+    }
+  }
+  if(onRun&&cur.length>1)runs.push(cur);
+  return runs;
+}
+function arrowShape(lw){const k=lw/3;return[16*k,20*k,6*k];}
+function arrowPoly(x1,y1,x2,y2,lw){
+  const[fwd,side]=arrowShape(lw),d=Math.hypot(x2-x1,y2-y1);
+  if(d<1e-6)return[];
+  const ux=(x2-x1)/d,uy=(y2-y1)/d,px=-uy,py=ux;
+  const bx=x2-ux*fwd,by=y2-uy*fwd,h=side/2;
+  return[[x2,y2],[bx+px*h,by+py*h],[bx-px*h,by-py*h]];
+}
+function moveEl(el,u,v){
+  const c=el.coords.slice();
+  if((el.type==="marker"||el.type==="arrow")&&c.length>=4){
+    const dx=u-c[0],dy=v-c[1];return[c[0]+dx,c[1]+dy,c[2]+dx,c[3]+dy];}
+  const dx=u-c[0],dy=v-c[1],o=[];
+  for(let j=0;j<c.length-1;j+=2)o.push(c[j]+dx,c[j+1]+dy);
+  return o;
+}
+
+/* ------------------------------------------------------------------ drawing */
+const cv=document.getElementById("cv"),ctx=cv.getContext("2d");
+let W=900,H=900;
+function resize(){
+  const r=cv.parentElement.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
+  cv.width=Math.max(50,r.width*dpr);cv.height=Math.max(50,r.height*dpr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  W=r.width;H=r.height;
+}
+window.addEventListener("resize",resize);
+
+function drawPrims(prims,c=ctx,bg=true){
+  if(bg){c.fillStyle="#101418";c.fillRect(0,0,W,H);}
+  c.setLineDash([]);
+  c.lineCap="round";c.lineJoin="round";
+  for(const p of prims){
+    if(p.k==="line"||p.k==="poly"){
+      c.beginPath();
+      c.moveTo(p.pts[0][0],p.pts[0][1]);
+      for(let i=1;i<p.pts.length;i++)c.lineTo(p.pts[i][0],p.pts[i][1]);
+      c.lineWidth=p.lw||1;c.strokeStyle=p.color;
+      if(p.k==="poly"&&p.fill){c.fillStyle=p.fill;c.closePath();c.fill();}
+      else c.stroke();
+    }else if(p.k==="circle"){
+      c.beginPath();c.arc(p.x,p.y,p.r,0,6.2832);
+      if(p.fill&&p.lw===0){c.fillStyle=p.fill;c.fill();}
+      else{c.lineWidth=p.lw||1;c.strokeStyle=p.color;c.stroke();}
+    }else if(p.k==="text"){
+      c.fillStyle=p.color;c.font=(p.size||10)+"px Segoe UI,sans-serif";
+      c.textBaseline="middle";c.fillText(p.txt,p.x,p.y);
+    }
+  }
+}
+/* LOCAL renderer — the alternative architecture (JS owns painting) */
+function renderLocal(dragIdx,u,v){
+  const out=[];
+  for(let i=0;i<els.length;i++){
+    const el=els[i];
+    const sc=Math.min(W,H)/800.0;
+    const lw=Math.max(1,(el.thickness||3)*sc*(el.scale||1));
+    let c=(dragIdx===i)?moveEl(el,u,v):el.coords;
+    if(el.type==="marker"||el.type==="arrow"){
+      const x1=c[0]*W,y1=c[1]*H,x2=c[2]*W,y2=c[3]*H;
+      for(const run of dashSegments([[x1,y1],[x2,y2]],DASH_ON*lw,DASH_OFF*lw))
+        out.push({k:"line",pts:run,color:el.color,lw});
+      out.push({k:"poly",pts:arrowPoly(x1,y1,x2,y2,lw),color:el.color,fill:el.color});
+      if(el.type==="marker"){
+        out.push({k:"circle",x:x1,y:y1,r:12*sc,color:el.color,lw});
+        out.push({k:"circle",x:x1,y:y1,r:4*sc,color:"#fff",lw:0,fill:"#fff"});
+      }
+    }else if(el.type==="brush"){
+      const pts=[];for(let j=0;j<c.length-1;j+=2)pts.push([c[j]*W,c[j+1]*H]);
+      if(pts.length>=2){
+        for(const run of dashSegments(pts,DASH_ON*lw,DASH_OFF*lw))
+          out.push({k:"line",pts:run,color:el.color,lw});
+        if(el.arrow_end)out.push({k:"poly",pts:arrowPoly(pts[pts.length-2][0],pts[pts.length-2][1],pts[pts.length-1][0],pts[pts.length-1][1],lw),color:el.color,fill:el.color});
+        if(el.arrow_start)out.push({k:"poly",pts:arrowPoly(pts[1][0],pts[1][1],pts[0][0],pts[0][1],lw),color:el.color,fill:el.color});
+      }
+    }else if(el.type==="text"){
+      out.push({k:"text",x:c[0]*W,y:c[1]*H,txt:el.text||"T",size:10*sc,color:el.color});
+    }
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ measurement */
+const out=document.getElementById("out"),statusEl=document.getElementById("status");
+function log(s){out.textContent=s;}
+
+async function postJson(path,payload){
+  const t0=performance.now();
+  const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},
+                            body:JSON.stringify(payload)});
+  const j=await r.json();
+  return{j,rtt:performance.now()-t0};
+}
+function pathAt(t){ // synthetic drag path, time based (1 rev / 3 s)
+  const a=(t/3000)*Math.PI*2;
+  return[0.5+0.28*Math.cos(a),0.5+0.28*Math.sin(a)];
+}
+
+/* static layer = everything that does not move while dragging.
+   Uploaded/rendered ONCE per scene (or on mode/filter change), composited per frame. */
+let layer=document.createElement("canvas"),lctx=layer.getContext("2d");
+function makeLayer(prims){
+  layer.width=cv.width;layer.height=cv.height;
+  const dpr=window.devicePixelRatio||1;
+  lctx.setTransform(1,0,0,1,0,0);lctx.clearRect(0,0,layer.width,layer.height);
+  lctx.setTransform(dpr,0,0,dpr,0,0);
+  drawPrims(prims,lctx,true);
+}
+function composite(){
+  ctx.save();ctx.setTransform(1,0,0,1,0,0);
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.drawImage(layer,0,0);
+  ctx.restore();
+}
+
+async function run(mode,seconds){
+  const n=els.length,idx=0;
+  log(`mode=${mode} elements=${n} …`);
+  let frames=0,rtts=[],err=0,setupMs=0;
+  const t0=performance.now(),dur=seconds*1000;
+  let busy=false,sceneId=null;
+
+  if(mode==="rt"){                       /* D2 delta protocol */
+    const s=performance.now();
+    const up=await postJson("/api/scene",{elements:els,w:W,h:H});
+    sceneId=up.j.scene_id;
+    const st=await postJson("/api/scene_static",{scene_id:sceneId});
+    makeLayer(st.j.prims);
+    setupMs=performance.now()-s;         /* scene upload + static layer (one-time) */
+  }
+
+  await new Promise(res=>{
+    function tick(){
+      const now=performance.now()-t0;
+      if(now>=dur)return res();
+      const[u,v]=pathAt(now);
+      if(mode==="local"){
+        els[idx].coords=moveEl(els[idx],u,v);   /* state lives in JS, no double-move */
+        drawPrims(renderLocal(-1,u,v));frames++;
+        requestAnimationFrame(tick);
+      }else if(mode==="rt"){
+        if(!busy){
+          busy=true;
+          postJson("/api/move_delta",{scene_id:sceneId,drag_idx:idx,u,v})
+            .then(({j,rtt})=>{
+              rtts.push(rtt);composite();drawPrims(j.prims,ctx,false);frames++;busy=false;
+            }).catch(()=>{err++;busy=false;});
+        }
+        requestAnimationFrame(tick);
+      }else{                                 /* "naive": whole scene in, whole list out */
+        if(!busy){
+          busy=true;
+          postJson("/api/move",{x:u*W,y:v*H,w:W,h:H,elements:els,drag_idx:idx,u,v})
+            .then(({j,rtt})=>{rtts.push(rtt);drawPrims(j.prims);frames++;busy=false;})
+            .catch(()=>{err++;busy=false;});
+        }
+        requestAnimationFrame(tick);
+      }
+    }
+    requestAnimationFrame(tick);
+  });
+  const secs=(performance.now()-t0)/1000;
+  rtts.sort((a,b)=>a-b);
+  const avg=rtts.length?rtts.reduce((a,b)=>a+b,0)/rtts.length:0;
+  const p95=rtts.length?rtts[Math.floor(rtts.length*0.95)]:0;
+  const max=rtts.length?rtts[rtts.length-1]:0;
+  return{mode,elements:n,fps:+(frames/secs).toFixed(1),avg:+avg.toFixed(2),
+         p95:+p95.toFixed(2),max:+max.toFixed(2),errors:err,renders:frames,
+         setup_ms:+setupMs.toFixed(1)};
+}
+function fmt(r){
+  const s=r.setup_ms?`  setup=${r.setup_ms}ms`:"";
+  return `${r.mode.padEnd(6)} fps=${String(r.fps).padStart(5)}  avg=${r.avg.toFixed(2)}ms  `+
+         `p95=${r.p95.toFixed(2)}ms  max=${r.max.toFixed(2)}ms  renders=${r.renders}  `+
+         `err=${r.errors}${s}`;
+}
+async function runBoth(){
+  const n=parseInt(document.getElementById("n").value,10)||300;
+  els=makeElements(n);document.getElementById("ec").textContent=els.length;
+  resize();
+  statusEl.textContent="status: measuring…";
+  const a=await run("local",3);      /* JS owns painting (alternative architecture) */
+  const b=await run("rt",3);         /* D2: Python owns painting, delta protocol   */
+  const c=await run("naive",3);      /* D2 without delta: full scene per frame     */
+  drawPrims(renderLocal(-1,0.5,0.5));
+  const verdict=b.p95<=16.7&&b.fps>=45
+    ?"VIABLE (D2 delta: p95<=16.7ms & fps>=45)"
+    :"TOO SLOW";
+  const txt=fmt(a)+"\n"+fmt(b)+"\n"+fmt(c)+
+            "\n\nnaive = full scene per frame (rejected)\nD2 verdict: "+verdict;
+  log(txt);statusEl.textContent="status: done";
+  console.log("RESULTS",JSON.stringify({a,b,c,verdict}));
+  window.__SPIKE_RESULTS={a,b,c,verdict};
+}
+document.getElementById("runLocal").onclick=()=>run("local",3).then(r=>log(fmt(r)));
+document.getElementById("runRt").onclick=()=>run("rt",3).then(r=>log(fmt(r)));
+document.getElementById("runNaive").onclick=()=>run("naive",3).then(r=>log(fmt(r)));
+document.getElementById("runBoth").onclick=runBoth;
+
+/* swatches */
+const sw=document.getElementById("swatches");
+COLORS.forEach((c,i)=>{const d=document.createElement("div");
+  d.className="sw"+(i===0?" on":"");d.style.background=c;
+  d.onclick=()=>{[...sw.children].forEach(x=>x.classList.remove("on"));d.classList.add("on");};
+  sw.appendChild(d);});
+
+/* inert buttons announce themselves so the shell test proves interactivity */
+document.querySelectorAll("#topbar .tb, #palette .mini").forEach(b=>{
+  b.addEventListener("click",()=>{statusEl.textContent="status: "+(b.textContent||b.title).trim();
+    document.querySelectorAll("#topbar .tb[data-view]").forEach(x=>x.classList.remove("on"));
+    if(b.dataset.view)b.classList.add("on");});
+});
+
+/* drag zone = window drag probe (the shell provides the actual native drag) */
+document.getElementById("dragzone").addEventListener("mousedown",e=>{
+  window.__SPIKE_DRAG=(window.__SPIKE_DRAG||0)+1;
+});
+
+resize();drawPrims(renderLocal(-1,0.5,0.5));
+</script>
+</body>
+</html>
