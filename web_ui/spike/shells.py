@@ -429,16 +429,19 @@ def run_a(verify: bool = False):
         except Exception as exc:  # noqa: BLE001
             checks["js_alive"] = f"FAIL({type(exc).__name__})"
 
-        if verify:
-            try:
-                notes["page_js"] = ("e.code" if win.evaluate_js(
-                    "document.documentElement.innerHTML.indexOf('e.code')>=0") else "OLD e.key")
-            except Exception as exc:  # noqa: BLE001
-                notes["page_js"] = f"fail {type(exc).__name__}"
-            st, detail = probe_keys(win, hwnd)
-            checks["hotkeys"] = st
-            notes["hotkeys"] = detail
-            notes["fps_real"] = probe_fps(win)
+        # objective probes run in EVERY mode (the window is alive right now) —
+        # no human can answer a y/n prompt when the runner's stdin is a dead pipe
+        try:
+            notes["page_js"] = ("e.code" if win.evaluate_js(
+                "document.documentElement.innerHTML.indexOf('e.code')>=0") else "OLD e.key")
+        except Exception as exc:  # noqa: BLE001
+            notes["page_js"] = f"fail {type(exc).__name__}"
+        st, detail = probe_keys(win, hwnd)
+        checks["hotkeys"] = st
+        notes["hotkeys"] = detail
+        notes["fps_real"] = probe_fps(win)
+
+        if verify or AUTO:
             try:
                 finish("a", "A — pywebview", "pywebview 6.1 + WebView2", checks, notes)
             finally:
@@ -448,17 +451,6 @@ def run_a(verify: bool = False):
                 except Exception as exc:  # noqa: BLE001
                     print(f"[A] destroy failed: {type(exc).__name__}: {exc}")
             return
-
-        if AUTO:
-            checks["hotkeys"] = "manual (auto mode — проганявся без користувача)"
-            try:
-                finish("a", "A — pywebview", "pywebview 6.1 + WebView2", checks, notes)
-            finally:
-                time.sleep(0.3)
-                try:
-                    win.destroy()
-                except Exception as exc:  # noqa: BLE001
-                    print(f"[A] destroy failed: {type(exc).__name__}: {exc}")
 
     threading.Thread(target=probe, daemon=True).start()
     if AUTO:
@@ -479,9 +471,9 @@ def run_a(verify: bool = False):
         finish("a", "A — pywebview", "pywebview 6.1 + WebView2", checks, notes)
         return
 
-    checks["hotkeys"] = ask("[A] ручна перевірка: у вікні натисни V / Del / Esc і подивись статус-бар. ok? (y/n)")
-    checks["hotkeys"] = "PASS" if checks["hotkeys"].lower().startswith("y") else "FAIL"
     stop_server(True)
+    if checks.get("hotkeys") == "manual":            # probe thread never ran
+        checks["hotkeys"] = "FAIL(probe не виконався)"
     finish("a", "A — pywebview", "pywebview 6.1 + WebView2", checks, notes)
 
 
@@ -556,7 +548,9 @@ def run_b(strip=False):
     else:
         ask("[B] перевір у вікні: топбар/палітра, кнопки, FPS-тест (ALL), V/Del/Esc у статус-барі. "
             "Натисни Enter щоб закрити")
-        checks["hotkeys"] = "PASS" if ask("[B] V/Del/Esc працюють? (y/n)").lower().startswith("y") else "FAIL"
+        ans = ask("[B] V/Del/Esc працюють? (y/n)")
+        checks["hotkeys"] = ("manual (відповіді нема — консоль не інтерактивна)" if not ans
+                             else "PASS" if ans.lower().startswith("y") else "FAIL")
 
     # close only OUR profile tree (never the user's other Edge windows)
     subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
@@ -593,8 +587,12 @@ def run_c():
         checks["hotkeys"] = "manual (auto mode)"
     else:
         print("[C] відкрив у браузері. Перевір FPS-тест, тоді:")
-        checks["js_alive"] = "PASS" if ask("[C] сторінка з топбаром і палітрою відкрилась? (y/n)").lower().startswith("y") else "FAIL"
-        checks["hotkeys"] = "PASS" if ask("[C] V/Del/Esc міняють статус-бар? (y/n)").lower().startswith("y") else "FAIL"
+        ans1 = ask("[C] сторінка з топбаром і палітрою відкрилась? (y/n)")
+        ans2 = ask("[C] V/Del/Esc міняють статус-бар? (y/n)")
+        checks["js_alive"] = ("manual (відповіді нема)" if not ans1
+                              else "PASS" if ans1.lower().startswith("y") else "FAIL")
+        checks["hotkeys"] = ("manual (відповіді нема)" if not ans2
+                             else "PASS" if ans2.lower().startswith("y") else "FAIL")
     stop_server(True)
     finish("c", "C — браузер", "default browser", checks, notes)
 
