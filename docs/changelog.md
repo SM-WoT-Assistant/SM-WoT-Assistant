@@ -2,6 +2,45 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 15.11.2026
+
+- **Web UI міграція: гейт 1 закрито — D1 = A (pywebview 6.1 + WebView2).**
+  - Користувач бачив вікно оболонки A вживу, структуру макета схвалює («все ок»);
+    B(+strip) залишається резервним варіантом, C — відкинуто структурно.
+  - Об'єктивна проба клавіатури/FPS переведена в авто-режим: 8/8 PASS у всіх режимах
+    (коміт f75aed5) — раніше hotkeys падали тільки через відсутність консолі для y/n.
+  - Зауваження до макета (іконки текстові, поле мапи — чорне з фігурами) — очікувані:
+    на Етапі 1 це навмисний мок, справжні візуали на Етапах 3 (розмітка) і 4 (карта).
+
+- **Web UI міграція, Етап 2: міст program ↔ web (bridge) — ВИКОНАНО, гейт 63/63 PASS.**
+  - **`web_bridge.py` (новий):** Flask на `127.0.0.1:8789`, вмикається ТІЛЬКИ флагом `--web`
+    (`main.py:__main__`, порт `--web-port=N`); tkinter лишається активним; read-only API:
+    `/api/state`, `/api/maps`, `/api/map_image/<id>`, `/api/map_data/<id>`, `/api/schemes`,
+    `/api/paint/display_list`, `/api/icons/**`, `/api/font/*` + SSE `/events`.
+    Імпорт модуля — stdlib+config (Flask/project — лениво), Tk-стан через
+    `app.safe_execute` (thread_queue, #2005), `emit()` thread-safe no-op без мосту,
+    `stop()` — перший рядок `quit_app()`. Трас-гварди шляхів (реалів / encoded `..` /
+    абсолютні) повертають 404; шрифти — whitelist.
+  - **Гачки подій:** `ui_manager.show_view` → `emit("view")`; бойові колбеки `main.py` →
+    `emit("battle_start"/"battle_countdown"/"battle_end")`.
+  - **Екстракції-вербати (одне джерело правди для мосту і UI):**
+    `map_manager.build_map_list(ui_mode)` (датапарт `load_map_list` без віджетів),
+    `painter.collect_visible(map_id)` (фільтр видимості з `redraw()`: local + group read-only).
+  - **Відхилення від плану (зафіксовано): SSE + HTTP замість WebSocket** — ws-бібліотеки
+    немає в `.venv-1`, а спайк Етапу 1 виміряв HTTP round-trip 0.47 мс / 58.3 fps;
+    `EventSource` нативний.
+  - **Гейт 2 (`test_web_bridge.py`, новий): 63/63 PASS** — ast+19 статичних асертів гачків;
+    базлайн лічильників; изольований SSE (hello, emit-доставка, state на fake-app, відмова
+    повторного start, звільнення порту); живий запуск `python -u main.py --web` з перевіркою
+    усіх ендпоінтів (API схем ≡ прямий read файлу, display_list ≡ raw-фільтр, PNG/TTF magic,
+    traversal/absolute 404); kill дерева за точним тайтлом + очищення `dev_pid.txt` (#2145).
+  - **D3 витримано:** `map_drawings.json` sha256 ідентичний до/після прогону;
+    `saved_schemes.json` elements deep-identical (старт двічі перезаписує файл через
+    bundle+RTDB merge, `main.py:414 changed=True` безумовно — вміст ідентичний);
+    git-статус без нових забруднень. Смоук координат: `test_scheme_coords.py` 14/14 PASS.
+  - **Контракт coords (перевірено з даних):** text = `[x,y]` (2 числа), arrow/marker = 4,
+    brush = парний полілайн ≥8; усі 2803 елементи `norm:"img"`, `noCoords=0`.
+
 ## 14.11.2026
 
 - **Web UI, Етап 1: verify-режим спайку оболонки (`shells.py a verify`) — гейт-пункти без людини.**

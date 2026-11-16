@@ -38,6 +38,7 @@ import firebase_reporter
 import firebase_drawings
 import firebase_groups
 import tray_icon
+import web_bridge
 
 try:
     import map_extractor
@@ -1265,6 +1266,7 @@ class WotAssistantHQ:
         # Схему в бою малює ТІЛЬКИ мод (мінікарта): вікно застосунку
         # ховається перед самим боєм безумовно. _battle_hide_window сам
         # пропускає випадок, коли вікно вже в треї.
+        web_bridge.emit("battle_countdown", {"map_id": map_id, "arena_type": arena_type})
         self.root.after(150, lambda: self._battle_hide_window('countdown'))
 
 
@@ -2092,6 +2094,8 @@ class WotAssistantHQ:
             "comp7_light": "OnslaughtLight",
         }
         ui_mode = mode_map.get(mode, "Standard")
+        web_bridge.emit("battle_start", {"map_id": normalized_map_id, "mode": mode,
+                                         "ui_mode": ui_mode})
 
         # ВСЯ робота з Tk — ТІЛЬКИ в головному потоці через after(0)!
         # Прямі виклики з потоку LogWatcher ганяються з mainloop
@@ -2126,6 +2130,7 @@ class WotAssistantHQ:
         self.root.after(0, lambda: self.safe_battle_sync(normalized_map_id, ui_mode))
 
     def on_battle_ended(self):
+        web_bridge.emit("battle_end", {})
         self.save_settings()
         # NOT cleared: selected_scheme.json persists as "last chosen" so the
         # mod works without the app running (07.10.2026); a fresh desktop
@@ -2314,6 +2319,7 @@ class WotAssistantHQ:
             return
 
     def quit_app(self):
+        web_bridge.stop()
         self._sync_running = False
         if self._tray_icon:
             self._tray_icon.remove()
@@ -3321,4 +3327,10 @@ if __name__ == "__main__":
     root.title(f"SM WoT Assistant v{config.load_version()}")
     app = WotAssistantHQ(root, splash_geometry=splash_geometry)
     root.protocol("WM_DELETE_WINDOW", app._on_close_request)
+    if "--web" in sys.argv:
+        # Етап 2 міграції (docs/web-ui-migration.md): міст поверх того ж
+        # WotAssistantHQ, tkinter лишається активним; порт --web-port=N
+        _web_port = next((a.split("=", 1)[1] for a in sys.argv[1:]
+                          if a.startswith("--web-port=")), None)
+        web_bridge.start(app, port=_web_port)
     root.mainloop()

@@ -1809,17 +1809,11 @@ class MapPainter:
             return 0.0, 0.0, float(src.winfo_width()), float(src.winfo_height())
         return r
 
-    def redraw(self, cw=None, ch=None):
-        if not self.app.current_map_eng: return
-        map_id = self.app.current_map_eng
-
-        # Scheme space = the map image rect (map_renderer may letterbox the
-        # image inside a non-square canvas); caller dims are informational.
-        org_x, org_y, cw, ch = self._img_rect()
-        if cw < 10 or ch < 10: return
-
-        self.canvas.delete("painter_obj")
-
+    def collect_visible(self, map_id):
+        """Elements currently rendered for map_id: (local_visible, group_readonly).
+        Verbatim extract from redraw() — single source for the canvas AND the web
+        bridge /api/paint/display_list (Етап 2); group schemes are read-only overlay.
+        Reads Tk vars (is_visible) — call from the Tk main thread only (safe_execute)."""
         group_scheme_els = []
         active_group_id = getattr(self.app, "active_group_id", None)
         for gs in self._group_schemes.values():
@@ -1836,6 +1830,20 @@ class MapPainter:
         else:
             local_els = [obj for obj in local_els if not obj.get("_source") or obj.get("_source") == "public"]
         visible = [obj for obj in local_els if self.is_visible(obj)]
+        return visible, group_scheme_els
+
+    def redraw(self, cw=None, ch=None):
+        if not self.app.current_map_eng: return
+        map_id = self.app.current_map_eng
+
+        # Scheme space = the map image rect (map_renderer may letterbox the
+        # image inside a non-square canvas); caller dims are informational.
+        org_x, org_y, cw, ch = self._img_rect()
+        if cw < 10 or ch < 10: return
+
+        self.canvas.delete("painter_obj")
+
+        visible, group_scheme_els = self.collect_visible(map_id)
         all_visible = visible + group_scheme_els
 
         if not all_visible:

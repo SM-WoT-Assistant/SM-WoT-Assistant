@@ -32,7 +32,7 @@ base_schemes.json         5629239D7DA9904771E4934918A4FA2C5804A94D089E7C4AE4200C
 
 | # | Рішення | Обґрунтування | Статус |
 |---|---|---|---|
-| **D1** | Оболонка (рантайм) веб-UI — вибір після **Етапу 1 (спайк)**: `pywebview 6.1 + WebView2` / `Edge --app= + Win32 HWND` / `звичайний браузер` | Головне вікно зараз `overrideredirect(True)` + `-topmost` (`window_manager.py:90-91`), його не вміє звичайна вкладка. pywebview має негативний прецедент `acbb720` (падіння при WebView2 async-init + фонові потоки/трей). `window_manager.py` уже працює з Win32 (SetWindowPos/FindWindowW/EnumWindows). | ⏳ гейт Етапу 1 |
+| **D1** | Оболонка (рантайм) веб-UI — **A: `pywebview 6.1 + WebView2`** ✅ | Головне вікно зараз `overrideredirect(True)` + `-topmost` (`window_manager.py:90-91`), його не вміє звичайна вкладка. pywebview мав негативний прецедент `acbb720` — спайк спростував для нашого патерну: SetWindowPos із фонового потоку **PASS ×3 прогони**. `window_manager.py` уже працює з Win32 (SetWindowPos/FindWindowW/EnumWindows). | ✅ закрито 15.11.2026: користувач бачив вікно A вживу, структура схвалена («все ок»); verify-режим ×8 PASS, FPS 56.4 |
 | **D2** | **Python — джерело істини логіки малювання; JS — термінал** (pointer-події → `painter.py`, display-list → canvas) | `painter.py` (1877 рядків) містить десятки недокументованих правил, які вже викликали регресії: undo-LIFO, хіт-тести 14/8/10px, автосейв-гейт #2014, save-mode #2006, closed-palette #2021, draw-vs-select #2023, read-only групи, force-new для base #1999. Порт у JS = гарантовані регресії. Мінус — ~1ms локального round-trip на подію: виміряти в спайку (FPS drag). | ✅ |
 | **D3** | **Жодної конвертації схем.** Ті самі JSON-и, той самий код-письмо | Мод AS3 читає ті самі файли (контракт #2033: image-фракції 0..1, `norm:"img"`). JS **ніколи** не пише в схемні файли — тільки через `painter.save_drawings()` / `tactics_manager._save_db()`. | ✅ інваріант |
 | **D4** | 9 етапів, кожен — окремий коміт + гейт; tkinter-UI лишається під флагом щонайменше один реліз | Запасний відкат на рівні поведінки, не лише git. | ✅ |
@@ -102,7 +102,9 @@ tkinter: **13 файлів / 20 імпорт-сайтів / 12 `tk.Canvas` / 10 
 9. Порт 127.0.0.1, мьютекс, конфлікт із зайнятим портом
 10. **FPS перетягування** елемента (вирішує, чи потрібен гібрид D2-альтернативи)
 
-**Гейт 1:** твоє рішення за чек-листом → фіксується тут, D1 закривається.
+**Гейт 1 — ЗАКРИТО (15.11.2026): D1 = A (pywebview 6.1 + WebView2).**
+Користувач бачив вікно оболонки A вживу (двічі), структуру схвалює («все ок»);
+verify-режим автоматизує всі пункти чек-листа (8/8 PASS).
 
 ### Етап 1 — Результати вимірювань (13.11.2026, спайк виконано)
 
@@ -155,9 +157,8 @@ web_ui\spike\shells.py a|b|c [auto]  # оболонки; shells.py report — з
 - C: усі пункти рамки/позиції структурно неможливі (прецедент `admin_web/` — тільки якщо б
   погодились на звичайне вікно браузера).
 
-**Що лишилось ручним (гейт не закритий без тебе):**
-1. Бачені оболонки на екрані (вигляд, drag по topbar, прозорість) — `shells.py a` / `shells.py b` без `auto`.
-2. **Твоє рішення D1** за таблицею вище: технічно проходять A і B(+strip); C — ні.
+**Гейт 1 закрито (15.11.2026):** пункт 1 — користувач бачив оболонку A вживу;
+пункт 2 — **D1 = A (pywebview 6.1 + WebView2)**, B(+strip) залишається резервним варіантом.
 
 #### Verify-режим (`shells.py a verify`) — гейт-пункти автоматизовано (14.11.2026)
 
@@ -176,10 +177,43 @@ web_ui\spike\shells.py a|b|c [auto]  # оболонки; shells.py report — з
 
 Примітка щодо порівняння з B: A і B — обидва Chromium (WebView2 проти Edge `--app`), тож FPS-різниця оболонок відсутня за визначенням рушія; різниця лише в оболонці (рамка/HWND-механіка). Це інженерна оцінка, не замір B.
 
-### Етап 2 — Міст (bridge) без зміни UI
-Flask на `127.0.0.1` + WebSocket поверх `WotAssistantHQ`; флаг `--web` вмикає сервер, tkinter лишається активним.
-API: `/api/state`, `/api/maps`, `/api/map_image`, `/api/schemes`, `/api/paint/*`, `/api/icons/*`, `/events` (перемикання в'юхи при бойових подіях).
-**Гейт 2:** curl-тести на всі ендпоінти + ast-аудит + існуючі smoke (#1471) + лічильники схем ідентичні baseline.
+### Етап 2 — Міст (bridge) без зміни UI ✅ ВИКОНАНО 15.11.2026
+
+**Що зроблено** (усі файли нові або з мінімальними правками, tkinter-поведінка без змін):
+- **`web_bridge.py`** (новий): Flask на `127.0.0.1:8789`, вмикається ТІЛЬКИ флагом
+  `--web` (`main.py:__main__`; порт `--web-port=N`); імпорт модуля — лише stdlib + config
+  (Flask/project-модулі — лениво в маршрутах), тому `main.py` та `ui_manager.py` імпортують
+  його безпечно на верхньому рівні. Tk-стан читається через `run_on_main()` →
+  `app.safe_execute()` (thread_queue, #2005); `emit()` — thread-safe, no-op коли міст
+  вимкнено; `stop()` іде в перший рядок `quit_app()`.
+- **Гачки подій:** `ui_manager.show_view` → `emit("view")`; `main.py` бойові колбеки →
+  `emit("battle_start"/"battle_countdown"/"battle_end")`.
+- **Екстракції (вербатні рухи, одне джерело правди):**
+  `map_manager.build_map_list(ui_mode)` — датапарт `load_map_list` без віджетів;
+  `painter.collect_visible(map_id)` — фільтр видимості з `redraw()` (local + group read-only).
+- **Протокол — відхилення від плану:** замість WebSocket — **SSE (`/events`) + HTTP GET**
+  (15.11.2026): у `.venv-1` немає ws-бібліотеки, а спайк Етапу 1 виміряв HTTP round-trip
+  0.47 мс / 58.3 fps — WS не потрібен; `EventSource` нативний у браузері.
+
+**API (read-only, запису в схемні файли немає — D3):**
+`GET /api/state` (view/map/mode/group/identity/battle_mode/classes),
+`/api/maps` (той самий фільтр `build_map_list`), `/api/map_image/<map_id>?variant=comp7`
+(+ трас-гвард шляху), `/api/map_data/<map_id>`, `/api/schemes?map_id=&mode=`
+(метадані + `elements_count`), `/api/paint/display_list?map_id=` (local/group —
+вербатний фільтр `collect_visible`), `/api/icons/<path>` (extracted_icons, трас-гвард),
+`/api/font/<name>` (whitelist: xvmsymbol/fontawesome), `/events` (SSE hello/ping).
+
+**Гейт 2 — ПРОЙДЕНО (15.11.2026): `test_web_bridge.py` → 63/63 PASS +
+`test_scheme_coords.py` 14/14 PASS.** Складові: ast+19 статичних асертів гачків →
+базлайн лічильників → изольований SSE (hello + emit-доставка + state на fake-app,
+відмова повторного start, звільнення порту) → живий запуск `python -u main.py --web`
+(усі ендпоінти, traversal/absolute-path блокуються 404, шрифти whitelist, API схем
+≡ прямий read файлу, display_list ≡ raw-фільтр) → kill дерева (точний тайтл + #2145
+очищення `dev_pid.txt`) → D3: `map_drawings` **sha256 ідентичний** до/після,
+`saved_schemes` elements deep-identical → git-статус без нових забруднень.
+Спостереження (підтверджено з даних): старт застосунку **перезаписує** `saved_schemes.json`
+двічі (bundle + RTDB merge, `main.py:414 changed=True` безумовно) — вміст при цьому
+дентичний; coords-контракт: text = `[x,y]` (2), arrow/marker = 4, brush = парний ≥8.
 
 ### Етап 3 — Каркас нової структури (HTML/CSS, моковані дані)
 - **Топбар:** `SETUP | MAPS` · комбо мапи · комбо схем · **[NEW] [SAVE] [LOAD] [COMMUNITY]** · група · identity · ⚙ · ▫ ✕
@@ -278,7 +312,7 @@ tkinter-UI лишається під зворотнім флагом щонай�
 ```
 main.py  ── WotAssistantHQ (без змін: менеджери, LogWatcher, Firebase, трей)
    │
-   ├─ web_bridge.py     Flask + WebSocket на 127.0.0.1 (тільки при --web)
+   ├─ web_bridge.py     Flask + SSE на 127.0.0.1 (тільки при --web; Етап 2 ✅)
    │     └─ адаптує state/команди WotAssistantHQ ↔ JSON API
    ├─ web_ui/
    │     ├─ index.html  топбар + права акордеон-палітра + в'юхи
@@ -295,3 +329,6 @@ main.py  ── WotAssistantHQ (без змін: менеджери, LogWatcher,
 | Дата | Етап | Що |
 |---|---|---|
 | 13.11.2026 | 0 | Тег `pre-web-ui-2026-11-13` (54b055b), гілка `web-ui`, бекапи `.bak_pre_web`, baseline sha256/лічильники, документ. D2/D3/D4 затверджені, D1 — відкритий до Етапу 1. |
+| 14.11.2026 | 1 | Спайк оболонок A/B/C: A all-PASS ×3 (у т.ч. bg-thread Win32), B+strip PASS, C — структурно ні; delta-протокол 58.3 fps; коміти e7f1346, 4fed006. Користувач бачив вікно A. |
+| 15.11.2026 | 1→2 | Гейт 1 закрито: **D1 = A (pywebview 6.1 + WebView2)**; авто-проба 8/8 PASS (f75aed5). Структура макета схвалена («все ок»); зауваження щодо іконок/картинок — очікувані на Етапах 3–4 (мок). |
+| 15.11.2026 | 2 | **Міст реалізовано:** `web_bridge.py` (Flask+SSE+`--web`), гачки в `main.py`/`ui_manager.py`, екстракції `build_map_list`/`collect_visible`, тест `test_web_bridge.py`. **Гейт 2: 63/63 PASS** + scheme-coords smoke 14/14; D3 (sha/deep) витримано. Відхилення: SSE замість WebSocket (див. Етап 2). |

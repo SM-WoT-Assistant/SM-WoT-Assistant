@@ -3,6 +3,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import ttk
 import config
+import web_bridge
 import stats_ai
 import firebase_identity
 import language_module
@@ -767,6 +768,7 @@ class UIManager:
     def show_view(self, view_name, **kwargs):
         self.app.active_view = view_name
         self.app.settings["_saved_view"] = view_name
+        web_bridge.emit("view", {"name": view_name})
         if view_name == "maps":
             self.app.settings["_saved_map_mode"] = 2
 

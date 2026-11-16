@@ -646,6 +646,24 @@ class MapManager:
 
     def load_map_list(self):
         ui_mode = self.app.selected_battle_mode.get()
+        self.build_map_list(ui_mode)
+        tmaps = [self.app.translate_map_name(m) for m in self.app.map_list_eng]
+        self.app.map_selector.config(values=tmaps)
+        
+        if tmaps:
+            if self.app.map_var.get() not in tmaps:
+                self.app.map_selector.current(0)
+            self.app.on_map_select()
+        else:
+            self.app.current_map_eng = None
+            self.app.map_var.set("")
+            self.app.map_renderer.show_main_splash()
+
+    def build_map_list(self, ui_mode):
+        """Data part of load_map_list (без віджетів): filter map_dictionary by
+        battle mode / _EVENT_MAP_IDS / active group into app.map_list_eng.
+        Side effects: app.extractor_names, app.map_data (used by renderer).
+        Also called by web_bridge /api/maps (Етап 2) через safe_execute."""
         mode_mapping = {
             "Standard": "ctf",
             "Encounter": "domination",
@@ -718,16 +736,6 @@ class MapManager:
         self.app.map_list_eng = unique_maps
 
         self._sort_map_list_eng_by_display()
-        tmaps = [self.app.translate_map_name(m) for m in self.app.map_list_eng]
-        self.app.map_selector.config(values=tmaps)
-        
-        if tmaps:
-            if self.app.map_var.get() not in tmaps:
-                self.app.map_selector.current(0)
-            self.app.on_map_select()
-        else:
-            self.app.current_map_eng = None
-            self.app.map_var.set("")
-            self.app.map_renderer.show_main_splash()
+        return self.app.map_list_eng
 
 
