@@ -2,6 +2,28 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 19.11.2026
+
+- **Web UI міграція, Етап 4a: рендер мапи + сітки + елементів (read-only) — Гейт 4a ALL PASS.**
+  - **`web_ui/js/mapview.js` (новий):** вертає порт render-ланцюжка з Python —
+    `imageRect` (letterbox, border=20·sc, центрування cw>ch), `gridPrims`
+    (рамка #333333, сітка #777777, Arial 9, A–K без J), `basesPrims` (XVMSymbol
+    0x73/0x44, rightmost-кут 180°, assault2-fallback, mode-mapping ≡ Python),
+    `buildDisplayList` (coords→px, dash 2.6/1.5·lw, arrowshape (16,20,6)·k,
+    scale 0.3–3.0). Дані — `/api/map_image` + `/api/map_data` +
+    `/api/paint/display_list`; pointer-подій немає (event-shim = 4b).
+  - **Фікс:** `/api/map_data` віддає entry без обгортки (`jsonify(entry)`) —
+    glue робив `js[id]` → null → сітки не було; симптом на live-знімку (мапа+73
+    елементи є, сітки немає), корінь у формі відповіді (mapview.js: `st.data = js`).
+  - **`test_render_parity.py` (Гейт 4a): ALL PASS** — референс: реальні
+    `MapRenderer.draw_grid/draw_arena_bases` + `_render_elements` на
+    RecordingCanvas vs headless Chromium: елементи 2803 × 3 геометрії
+    (18590/21563/23775 примітивів py≡js), units (dashRuns ×4, arrowShape
+    lw1..12), map-layer ×9 (2 мапи × 2 режими × 3 геометрії, grid 66/66,
+    bases 4/0/2). D3: `map_drawings.json` mtime 27.10.2026 — без змін;
+    прибирання #2146 — без сиріт.
+  - Live-візуал: мапа Берлін + сітка + бази + 73 елементи поруч із Tk-вікном.
+
 ## 15.11.2026
 
 - **Web UI міграція: гейт 1 закрито — D1 = A (pywebview 6.1 + WebView2).**

@@ -224,10 +224,35 @@ web_ui\spike\shells.py a|b|c [auto]  # оболонки; shells.py report — з
 **Гейт 3:** твоє візуальне «так» на макеті (зміни на цьому етапі дешеві).
 
 ### Етап 4 — Мапа + малювання
-JS рендерить листку (letterbox, сітка 10×10, бази, рамка) і display-list схем;
-pointer-події → `painter.py` через тонкий event-shim; **жодної зміни бойової логіки**.
-Зберігається: `_dash_runs` `2.6*lw / 1.5*lw`, хіт-тести 14/8/10 px, snap 15 px, поріг 4 px (клік vs створення), 5 px (рух vs клік), 10 px (brush-точки), undo-LIFO, norm="img".
-**Гейт 4:** golden-тести (ті самі елементи → ідентичний display-list), паритет із AS3-рендером мода, ручний тест на ≥5 мапах, лічильники схем = baseline.
+**4a. Рендер (read-only) — ВИКОНАНО 19.11.2026:** `web_ui/js/mapview.js` —
+вертає порт усієї render-ланцюжка з Python: `imageRect` (letterbox, `border =
+max(5, int(20*sc))`, центрування при cw>ch — рекон із `map_renderer.py`),
+`gridPrims` (рамка `#333333`, сітка `#777777` w1, Arial 9, літери A–K без J,
+числа top/bottom `(i+1)%10`), `basesPrims` (XVMSymbol 0x73/0x44 `#cccccc`,
+rightmost лише при len>1, кут 180°, assault2-fallback, mode-mapping
+Standard/Encounter/Storm/Onslaught/OnslaughtLight ≡ Python), `buildDisplayList`
+(letterbox-мапінг coords→px, `_dash_runs` 2.6/1.5·lw, `_arrow_shape`
+(16,20,6)·k з хвостом min(alen,d), marker-хвост, POI-гліф `sz*0.8` fallback,
+`scale` scEff 0.3–3.0). Дані: `/api/map_image/<id>` + `/api/map_data/<id>` +
+`/api/paint/display_list` — читання, **жодних pointer-подій** (event-shim =
+4b).
+**Фікс етапу:** ендпоінт `/api/map_data` віддає entry **без обгортки**
+(`jsonify(entry)`) — glue робив `js[id]` → null → сітки не було; виправлено в
+mapview.js (`st.data = js`). Симптом помічений на live-знімку (є мапа+елементи,
+немає сітки), корінь — форма відповіді, не рендер.
+**Гейт 4a:** `test_render_parity.py` (headless Chromium) — **ALL PASS**:
+елементи 2803 × 3 геометрії (18590/21563/23775 примітивів py≡js), units
+(dashRuns ×4, arrowShape lw1..12), **map-layer ×9** (2 мапи × 2 режими × 3
+геометрії: grid 66/66, bases 4/0/2 — Storm без assault → порожній правильний);
+референс — реальні `MapRenderer.draw_grid/draw_arena_bases` на stub-app +
+RecordingCanvas. Live-візуал: мапа Берлін + сітка + 73 елементи, статус-бар
+`elements: 73`, поруч Tk-вікно. D3: `map_drawings` mtime/sha без змін.
+**4b. Залишається:** pointer-події → `painter.py` event-shim; **жодної зміни
+бойової логіки**. Зберігається: хіт-тести 14/8/10 px, snap 15 px, поріг 4 px
+(клік vs створення), 5 px (рух vs клік), 10 px (brush-точки), undo-LIFO,
+norm="img".
+**Гейт 4:** golden-тести ✓ (див. 4a), паритет із AS3-рендером мода, ручний тест
+на ≥5 мапах, лічильники схем = baseline.
 
 ### Етап 5 — Схеми: save / load / import / export / community / base / groups
 Ті самі функції, винесені в API. Гейт = **протокол безвтратності (розділ 5)** на реальних даних.
