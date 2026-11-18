@@ -27,6 +27,13 @@ import time
 from collections import Counter
 from typing import Any
 
+# Windows console defaults to cp1251 — app log tails contain glyphs (→ etc.)
+# that crash print(); mirror shells.py: print everything, never raise on encoding.
+for _stream in (sys.stdout, sys.stderr):
+    _reconf = getattr(_stream, "reconfigure", None)
+    if callable(_reconf):
+        _reconf(encoding="utf-8", errors="replace")
+
 import requests
 
 import config
@@ -567,10 +574,17 @@ def section_live(drawings, map_dict, map_data, before_s):
     r = GET("/api/font/evil.ttf", timeout=10)
     check("font: whitelist only", st(r) == 404, f"status={st(r)}")
 
-    # root index
+    # root index (Stage 3: serves the app page; JSON fallback if web_ui absent)
     r = GET("/", timeout=10)
-    check("index: service json", st(r) == 200
-          and json_of(r).get("service") == "sm-wot-assistant bridge",
+    body = r.text if st(r) == 200 else ""
+    check("index: serves app page", st(r) == 200
+          and 'id="app"' in body and 'id="palette"' in body,
+          f"status={st(r)} len={clen(r)} {err(r)}")
+    r = GET("/css/app.css", timeout=10)
+    check("static: css served", st(r) == 200 and "--acc" in (r.text if st(r) == 200 else ""),
+          f"status={st(r)} {err(r)}")
+    r = GET("/js/app.js", timeout=10)
+    check("static: js served", st(r) == 200 and "loadState" in (r.text if st(r) == 200 else ""),
           f"status={st(r)} {err(r)}")
 
     # live SSE hello

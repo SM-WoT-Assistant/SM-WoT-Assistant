@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SM WoT Assistant</title>
+<link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ================= TOPBAR: views · combos · scheme mgmt · group · identity · window ================= -->
+  <div id="topbar">
+    <div class="views">
+      <button class="vbtn" data-view="ai_stats">SETUP</button>
+      <button class="vbtn on" data-view="maps">MAPS</button>
+    </div>
+    <span class="sep"></span>
+    <select id="mapSel" class="sel" title="map"></select>
+    <select id="schemeSel" class="sel" title="scheme"></select>
+    <span class="sep"></span>
+    <button class="tb hi" id="btnNew">NEW</button>
+    <button class="tb" id="btnSave">SAVE</button>
+    <button class="tb" id="btnLoad">LOAD</button>
+    <button class="tb comm" id="btnCommunity">COMMUNITY</button>
+    <select id="groupSel" class="sel sm" title="group"><option>Public</option></select>
+    <button class="tb tok" id="btnToken" title="invite code" hidden>&#128203;</button>
+    <div id="drag" title="drag window"></div>
+    <div id="ident">
+      <span id="nick" class="dim">&mdash;</span>
+      <button class="tb tiny" id="btnIdent">LOG IN</button>
+      <button class="tb tiny" id="btnIdentEdit">Edit</button>
+    </div>
+    <span class="sep"></span>
+    <button class="tb ic" id="btnGear" title="settings">&#xf013;</button>
+    <button class="tb ic" id="btnMin" title="minimize to tray">&#xf068;</button>
+    <button class="tb ic close" id="btnClose" title="close">&#xf00d;</button>
+  </div>
+
+  <!-- ================= MID: views + right accordion palette ================= -->
+  <div id="mid">
+
+    <!-- MAPS view (Stage 4 fills the canvas: map, grid, drawings) -->
+    <div id="stage" class="view on" data-view="maps">
+      <canvas id="cv"></canvas>
+      <div id="stageHint">
+        <div class="big">MAPS</div>
+        <div class="dim">Stage 4 &mdash; map image, 10&times;10 grid, bases, scheme elements</div>
+      </div>
+    </div>
+
+    <!-- SETUP view (Stage 6 fills the tiles: tanks, TTH, builds) -->
+    <div id="setupView" class="view" data-view="ai_stats">
+      <div id="tiles">
+        <div class="tile">Stage 6</div>
+        <div class="tile">tank tiles</div>
+        <div class="tile">search + filters</div>
+        <div class="tile">popular</div>
+        <div class="tile">TTH / equipment</div>
+        <div class="tile">crew builds</div>
+      </div>
+    </div>
+
+    <!-- RIGHT VERTICAL PALETTE, EXPANDING SECTIONS -->
+    <aside id="palette">
+      <div id="palHdr"><span>Drawing Palette</span></div>
+
+      <details open><summary>Tools</summary><div class="body">
+        <div class="trow">
+          <button class="tbtn nav" data-tool="select" title="select (V)">&#xf245;</button>
+          <button class="tbtn nav" data-tool="move" title="move">&#xf047;</button>
+          <button class="tbtn" data-tool="marker" title="marker">&#xf01b;</button>
+          <button class="tbtn" data-tool="arrow" title="arrow">&#xf062;</button>
+          <button class="tbtn" data-tool="brush" title="brush">&#xf040;</button>
+          <button class="tbtn xvm" data-tool="x3a" title="POI">:</button>
+          <button class="tbtn xvm" data-tool="x3b" title="POI">;</button>
+          <button class="tbtn xvm" data-tool="x3f" title="POI">?</button>
+          <button class="tbtn xvm" data-tool="x2e" title="POI">.</button>
+          <button class="tbtn xvm" data-tool="x2d" title="POI">-</button>
+        </div>
+        <div class="trow">
+          <button class="tbtn" data-tool="tree" title="tree">&#xf18c;</button>
+          <button class="tbtn xvm" data-tool="x2b" title="POI">+</button>
+          <button class="tbtn xvm" data-tool="x42" title="POI">B</button>
+          <button class="tbtn xvm" data-tool="x45" title="POI">E</button>
+          <button class="tbtn xvm" data-tool="x50" title="POI">P</button>
+          <button class="tbtn xvm" data-tool="x52" title="POI">R</button>
+          <button class="tbtn xvm" data-tool="x5c" title="POI">\</button>
+          <button class="tbtn xvm" data-tool="x6f" title="POI">O</button>
+          <button class="tbtn xvm" data-tool="x2c" title="POI">,</button>
+        </div>
+      </div></details>
+
+      <details open><summary>Armored vehicles</summary><div class="body row">
+        <label class="cb"><input type="checkbox" data-pcls="LT">LT</label>
+        <label class="cb"><input type="checkbox" data-pcls="MT">MT</label>
+        <label class="cb"><input type="checkbox" data-pcls="HT">HT</label>
+        <label class="cb"><input type="checkbox" data-pcls="TD">TD</label>
+        <label class="cb"><input type="checkbox" data-pcls="SPG">SPG</label>
+      </div></details>
+
+      <details><summary>Caption</summary><div class="body">
+        <div class="row">
+          <input type="text" id="txtIn" maxlength="30" placeholder="text&#8230;">
+          <span id="txtCount">0/30</span>
+        </div>
+      </div></details>
+
+      <details><summary>Arrows</summary><div class="body">
+        <label class="cb"><input type="checkbox" id="arrStart">Arrow start</label>
+        <label class="cb"><input type="checkbox" id="arrEnd">Arrow end</label>
+      </div></details>
+
+      <details open><summary>Thickness</summary><div class="body">
+        <div class="row lblrow">
+          <span class="slbl">Thickness <b class="val" id="thVal">3</b></span>
+          <button class="mini" id="btnAll" title="apply to all">ALL</button>
+        </div>
+        <input type="range" id="thRange" min="1" max="10" step="1" value="3">
+      </div></details>
+
+      <details><summary>Size</summary><div class="body">
+        <span class="slbl">Size <b class="val" id="szVal">1.0</b></span>
+        <input type="range" id="szRange" min="0.3" max="3" step="0.1" value="1">
+      </div></details>
+
+      <details open><summary>Color</summary><div class="body">
+        <div class="row" id="swatches"></div>
+        <div id="colorPrev">&#9632;</div>
+      </div></details>
+
+      <details><summary>Actions</summary><div class="body row">
+        <button class="mini wide dis" id="btnDelete" disabled>DELETE</button>
+        <button class="mini wide" id="btnClear">CLEAR ALL</button>
+      </div></details>
+
+      <details><summary>Group schemes</summary><div class="body">
+        <div class="row">
+          <button class="mini grn">Create</button>
+          <button class="mini blu">Join</button>
+          <button class="mini">Manage</button>
+        </div>
+        <div id="linked" class="dim">no linked schemes</div>
+      </div></details>
+
+      <div id="palStatus">ready</div>
+    </aside>
+  </div>
+
+  <!-- ================= BOTTOM: battle mode + class filters + status ================= -->
+  <div id="bottom">
+    <fieldset class="grp"><legend>Battle mode</legend>
+      <label class="rad"><input type="radio" name="bmode" value="Standard" checked>Standard</label>
+      <label class="rad"><input type="radio" name="bmode" value="Encounter">Encounter</label>
+      <label class="rad"><input type="radio" name="bmode" value="Storm">Storm</label>
+      <label class="rad acc"><input type="radio" name="bmode" value="Onslaught">Onslaught 10</label>
+      <label class="rad acc"><input type="radio" name="bmode" value="OnslaughtLight">Onslaught 8</label>
+    </fieldset>
+    <fieldset class="grp"><legend>Armored vehicles</legend>
+      <label class="cb"><input type="checkbox" class="fcls" value="LT" checked>LT</label>
+      <label class="cb"><input type="checkbox" class="fcls" value="MT" checked>MT</label>
+      <label class="cb"><input type="checkbox" class="fcls" value="HT" checked>HT</label>
+      <label class="cb"><input type="checkbox" class="fcls" value="TD" checked>TD</label>
+      <label class="cb"><input type="checkbox" class="fcls" value="SPG" checked>SPG</label>
+    </fieldset>
+    <div id="statusRight">
+      <span id="hangar">[HANGAR]</span>
+      <span class="dim">&middot;</span>
+      <span id="schemeInfo" class="dim">scheme: &mdash;</span>
+      <span class="dim">&middot;</span>
+      <span>elements: <b id="elCount">0</b></span>
+    </div>
+  </div>
+
+</div>
+<script src="/js/app.js"></script>
+<script src="/js/mapview.js"></script>
+</body>
+</html>

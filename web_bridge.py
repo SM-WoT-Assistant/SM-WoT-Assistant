@@ -169,10 +169,13 @@ class Bridge:
     # ---- Flask routes ----------------------------------------------------
     def _build_flask(self):
         import logging
-        from flask import Flask, Response, jsonify, request, send_file, stream_with_context
+        from flask import Flask, Response, jsonify, request, send_file, send_from_directory, stream_with_context
 
         logging.getLogger("werkzeug").setLevel(logging.ERROR)
-        flask_app = Flask("sm_wot_bridge")
+        web_dir = os.path.join(config.BASE_DIR, "web_ui")
+        # static_url_path="" — web_ui/* віддається з кореня: /css/app.css, /js/app.js
+        # (werkzeug safe_join робить traversal-захист; /api/* правила вагоміші за catch-all)
+        flask_app = Flask("sm_wot_bridge", static_folder=web_dir, static_url_path="")
         bridge = self
 
         @flask_app.after_request
@@ -184,16 +187,21 @@ class Bridge:
 
         @flask_app.get("/")
         def index():
-            return jsonify({
-                "service": "sm-wot-assistant bridge",
-                "stage": 2,
-                "endpoints": [
-                    "GET /api/state", "GET /api/maps", "GET /api/map_image/<map_id>",
-                    "GET /api/map_data/<map_id>", "GET /api/schemes",
-                    "GET /api/paint/display_list", "GET /api/icons/<path>",
-                    "GET /api/font/<name>", "GET /events (SSE)",
-                ],
-            })
+            # Етап 3: корінь = додаткова сторінка; JSON-фолбек лишається,
+            # якщо web_ui ще не зібрано у бандл (контракт гейту 2 не ламається)
+            try:
+                return send_from_directory(web_dir, "index.html")
+            except Exception:
+                return jsonify({
+                    "service": "sm-wot-assistant bridge",
+                    "stage": 3,
+                    "endpoints": [
+                        "GET /api/state", "GET /api/maps", "GET /api/map_image/<map_id>",
+                        "GET /api/map_data/<map_id>", "GET /api/schemes",
+                        "GET /api/paint/display_list", "GET /api/icons/<path>",
+                        "GET /api/font/<name>", "GET /events (SSE)",
+                    ],
+                })
 
         # /api/state --------------------------------------------------------
         @flask_app.get("/api/state")
