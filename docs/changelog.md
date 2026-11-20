@@ -2,6 +2,41 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 20.11.2026
+
+- **Web UI міграція, Етап 4b: event-shim (pointer/keys/palette → painter.py) — Гейт 4b 61/61 PASS.**
+  - **Архітектура (жодної зміни бойової логіки):** палітра-«логічний хост» у Tk
+    схована в off-screen (`geometry(-32000,-32000)` → `state()=='normal'` → усі
+    `palette.state()`-гейти проходять; `painter.py`/`painting_palette.py` — диф 0);
+    proxy-канва (`winfo_width/height` → логічний розмір web, `POST /api/paint/resize`);
+    ендпоінти `POST /api/paint/event|key|palette|resize` через `run_on_main` з
+    єдиним payload `{elements, palette, preview, last_seq}` (HTTP ≡ SSE → один
+    `applyPaint` у JS).
+  - **`web_ui/js/paint.js` (новий):** pointerdown/move/up (rAF-агрегація,
+    `opQueue`-сереалізація, capture), keys через `e.code` (#1671), контекстне
+    меню Edit/Delete (HTML-confirm замість `dark_confirmbox`), палітра-віджети
+    → методи прихованої палітри. Ctrl+Z/Ctrl+A не перехоплюються — глобальні
+    `keyboard`-гарячі клавіші вже активні (без подвійного undo). glue mapview.js:
+    відкриті `st/render/loadMap` + preview-шар.
+  - **Реальні баги, знайдені гейтом і виправлені:** (1) seq/idempotency — нова
+    вкладка стартує з 0 → усі події падали в duplicate → сервер віддає
+    `last_seq` у payload, клієнт адаптує; (2) `seq += 1` рахувався на виклику,
+    а не в черзі — drag/release після adoption надсилали застаріле значення →
+    перенесено в enqueue-замикання; (3) обмеження Tk-диспетчинга (не продукт):
+    `event_generate -state 4` живе лише в pristine-віконці, motion взагалі
+    перевизначає `-state` (приходить 0x100) — ctrl+move у гарнесі через
+    pristine + state=260, прод-шлях FakeEvent покритий повністю; (4) pywebview
+    `evaluate_js` не чекає Promise і забороняє top-level `return` → kick+poll.
+  - **`test_paint_events.py` (Гейт 4b): 61/61 PASS** — статика (paint.js без
+    дубльованої геометрії), паритет Tk event_generate vs FakeEvent (6 кроків
+    marker/arrow/brush/text/undo/delete ×2 deep-equal + pristine ctrl+move ×2 +
+    delta exact), live HTTP 15/15 (тимчасовий APPDATA), live JS E2E (shell A:
+    click → tool → pointer-події → створення на сервері). Регресії: **Gate 2
+    65/65, Gate 4a ALL PASS, test_scheme_coords 14/14**; D3 sha без змін,
+    прибирання #2146 — без сиріт (msedgewebview2/порт 8789/dev_pid чисті;
+    `public/locale/uk.json` відкочено — побічний експорт запуску, не частина
+    зміни).
+
 ## 19.11.2026
 
 - **Web UI міграція, Етап 4a: рендер мапи + сітки + елементів (read-only) — Гейт 4a ALL PASS.**

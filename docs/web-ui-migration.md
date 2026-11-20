@@ -247,12 +247,54 @@ mapview.js (`st.data = js`). Симптом помічений на live-зні�
 референс — реальні `MapRenderer.draw_grid/draw_arena_bases` на stub-app +
 RecordingCanvas. Live-візуал: мапа Берлін + сітка + 73 елементи, статус-бар
 `elements: 73`, поруч Tk-вікно. D3: `map_drawings` mtime/sha без змін.
-**4b. Залишається:** pointer-події → `painter.py` event-shim; **жодної зміни
-бойової логіки**. Зберігається: хіт-тести 14/8/10 px, snap 15 px, поріг 4 px
-(клік vs створення), 5 px (рух vs клік), 10 px (brush-точки), undo-LIFO,
-norm="img".
-**Гейт 4:** golden-тести ✓ (див. 4a), паритет із AS3-рендером мода, ручний тест
-на ≥5 мапах, лічильники схем = baseline.
+**4b. Event-shim — ВИКОНАНО 20.11.2026:** pointer/keyboard/palette з web
+йдуть у той самий `painter.py` (жодної зміни бойової логіки). Архітектура:
+1. **Палітра — «логічний хост» у Tk, схована в off-screen** (`geometry(-32000,-32000)`
+   → `state() == 'normal'` → усі `palette.state()`-гейти painter/palette
+   проходять **без зміни `painter.py`/`painting_palette.py` (диф = 0)**).
+   HTML-палітра дзеркалить стан через `POST /api/paint/palette`.
+2. **Proxy-канва:** міняє `painter.canvas` на об'єкт-делегат (усі методи →
+   реальний Tk canvas; `winfo_width/height` → логічний розмір web-канви) →
+   координати JS↔painter 1:1; resize через `POST /api/paint/resize`.
+3. **Ендпоінти** `web_bridge.py`: `POST /api/paint/event` (press/drag/release/rclick
+   через `_FakeEvent` + hit-test rclick), `/api/paint/key` (Del/V/Esc/Alt —
+   виклик методів палітри напряму), `/api/paint/palette`, `/api/paint/resize` —
+   усе через `run_on_main` (головний потік). **Однаковий payload** у відповіді
+   HTTP і в SSE: `{elements{local,group}, palette, preview, last_seq}` —
+   JS застосовує одним `applyPaint`.
+4. **`web_ui/js/paint.js`:** pointerdown/move/up з rAF-агрегацією та
+   `opQueue`-сереалізацією, keys (`e.code` #1671), контекстне меню
+   Edit/Delete → hit-test + `_edit_object_at`/`_delete_object_at`
+   (HTML-confirm замість `dark_confirmbox`), палітра-віджети → методи
+   палітри. **Ctrl+Z/Ctrl+A НЕ перехоплюються в JS** — глобальні
+   `keyboard`-гарячі клавіші вже працюють у web-режимі (без подвійного undo).
+5. **glue mapview.js:** відкриті `st/render/loadMap` + preview-шар.
+**Знайдені і виправлені під час гейту баги (реальні, не шум):**
+- **seq/idempotency:** нова вкладка/reload сторінки стартує seq=0 → усі
+  події падали в duplicate → сервер додає `last_seq` у кожен payload,
+  клієнт адаптує лічильник (web_bridge `_paint_payload` + dup-відповідь,
+  paint.js `applyPaint`).
+- **seq рахувався на виклику, а не в черзі:** відповідь на press піднімала
+  seq ДО того, як drag/release встигли його прочитати → вони надсилали
+  застаріле значення → dup. Фікс: `seq += 1` усередині enqueue-замикання.
+- **Обмеження Tk-диспетчинга (не продукт):** `event_generate -state 4`
+  (Ctrl) доставляється лише в pristine-віконці й вмирає після event-трафіку;
+  для motion Tk взагалі перевизначає `-state` (приходить Button1Mask=0x100).
+  ctrl+move у гарнесі: pristine-вікно + попередньо заповнений елемент +
+  state=260 (4|0x100) для motion. Прод-шлях (FakeEvent напряму) покритий
+  повністю.
+- **pywebview `evaluate_js` не чекає Promise** (поверта `{}`) і не приймає
+  top-level `return` (Illegal return statement) → async-кроки E2E через
+  kick (кладе результат у глобал) + sync-опитування.
+**Гейт 4b:** `test_paint_events.py` — **61/61 PASS**: статика (duplicated
+geometry заборонена в paint.js), **паритет** Tk-диспетчинг vs FakeEvent
+(6 кроків: marker/arrow/brush/text/undo/delete ×2 шляхи deep-equal +
+pristine ctrl+move ×2 + delta exact), **live HTTP** 15/15 (тимчасовий
+APPDATA, без торкань D3-файлів), **live JS E2E** (shell A: click → tool →
+pointer-події через paint.js → створення на сервері). Регресії: **Gate 2
+65/65**, **Gate 4a ALL PASS**, `test_scheme_coords` 14/14, D3 sha без змін.
+**Гейт 4 (залишок):** паритет із AS3-рендером мода, ручний тест на ≥5 мапах,
+лічильники схем = baseline.
 
 ### Етап 5 — Схеми: save / load / import / export / community / base / groups
 Ті самі функції, винесені в API. Гейт = **протокол безвтратності (розділ 5)** на реальних даних.

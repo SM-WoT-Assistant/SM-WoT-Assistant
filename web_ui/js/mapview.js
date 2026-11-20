@@ -35,6 +35,10 @@ var MapView = (function () {
   };
   var FRAME_FILL = "#333333", GRID_COLOR = "#777777", BASE_FILL = "#cccccc";
 
+  /* DOM-glue handle (Етап 4b): paint.js отримує st/render/loadMap через
+     MapView.glue — у паритет-гарнесі (без #cv) залишається порожнім. */
+  var glue = {};
+
   /* painter._render_elements XVM_SCALE (hex keys as decimal) */
   var XVM_SCALE = {
     43: 0.7, 45: 0.7, 46: 0.7, 58: 0.7, 59: 0.7, 63: 0.7, 66: 0.7,
@@ -561,6 +565,25 @@ var MapView = (function () {
         }
         renderPrims(ctx, st.prims, R.x, R.y);
       }
+      /* прев'ю в процесі drag (Етап 4b): pts вже в CSS px (canvas.coords Tk),
+         конвертуємо в нормалізовані — той самий шлях buildDisplayList */
+      if (st.preview && st.preview.pts && st.preview.pts.length >= 4) {
+        try {
+          var pv = st.preview;
+          var pvEl = {
+            type: (pv.tool === "brush") ? "brush" : "arrow",
+            coords: [], color: pv.color || "#ffaa00",
+            thickness: pv.thickness || 3, scale: 1, text: ""
+          };
+          for (var pi = 0; pi < pv.pts.length; pi += 2) {
+            pvEl.coords.push((pv.pts[pi] - R.x) / R.size,
+                             (pv.pts[pi + 1] - R.y) / R.size);
+          }
+          renderPrims(ctx,
+            buildDisplayList([pvEl], R.size, R.size, { measure: measureGlyph }),
+            R.x, R.y);
+        } catch (_) { /* прев'ю не критичне для рендеру */ }
+      }
       if (hint) hint.classList.toggle("hide", !!st.img);
     }
 
@@ -599,6 +622,9 @@ var MapView = (function () {
     });
     var mapSel = document.getElementById("mapSel");
     mapSel.addEventListener("change", function () { loadMap(mapSel.value); });
+    glue.st = st;
+    glue.render = render;
+    glue.loadMap = loadMap;
     var mo = new MutationObserver(function () {
       if (mapSel.options.length && !st.mapId && mapSel.value) {
         loadMap(mapSel.value);
@@ -630,6 +656,7 @@ var MapView = (function () {
     markerTextPos: markerTextPos,
     buildDisplayList: buildDisplayList,
     renderPrims: renderPrims,
-    MODE_TO_INTERNAL: MODE_TO_INTERNAL
+    MODE_TO_INTERNAL: MODE_TO_INTERNAL,
+    glue: glue
   };
 })();

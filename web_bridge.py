@@ -78,6 +78,41 @@ def is_running():
     return bool(b and b.server is not None)
 
 
+class _FakeEvent:
+    """Стенд-ін для Tk event (Етап 4b): painter читає лише x/y/state/keycode."""
+    __slots__ = ("x", "y", "state", "keycode", "keysym")
+
+    def __init__(self, x=0, y=0, state=0, keycode=0, keysym=""):
+        self.x = int(x)
+        self.y = int(y)
+        self.state = int(state)
+        self.keycode = int(keycode)
+        self.keysym = keysym
+
+
+class _WebCanvasProxy:
+    """Делегує реальному Tk-канвасу; winfo_width/height = логічний розмір
+    веб-канваса. Через це геометрія painter (_img_rect, хіт-тести, пороги
+    14/8/10 px) рахується в тих самих координатах, що й CSS px сторінки —
+    конверсій координат JS↔Python немає (1:1)."""
+    def __init__(self, real, w, h):
+        object.__setattr__(self, "_real", real)
+        object.__setattr__(self, "_w", int(w))
+        object.__setattr__(self, "_h", int(h))
+
+    def set_size(self, w, h):
+        self._w, self._h = int(w), int(h)
+
+    def winfo_width(self):
+        return self._w
+
+    def winfo_height(self):
+        return self._h
+
+    def __getattr__(self, name):
+        return getattr(object.__getattribute__(self, "_real"), name)
+
+
 class Bridge:
     def __init__(self, app, host, port):
         self.app = app
@@ -88,6 +123,11 @@ class Bridge:
         self._ready = threading.Event()
         self._failed = None
         self._subs = set()
+        # Етап 4b: серіалізація paint-операцій (Flask threaded → порядок
+        # press→drag→release має бути детермінованим) + seq від JS.
+        self._paint_lock = threading.Lock()
+        self._last_seq = -1
+        self._last_payload = None
         self._flask = self._build_flask()
 
     # ---- lifecycle -------------------------------------------------------
@@ -101,6 +141,12 @@ class Bridge:
             print(f"[WEB] bridge failed: {self._failed}")
             return False
         print(f"[WEB] bridge listening on http://{self.host}:{self.port}/ (--web)")
+        # Web-mode paint install на першій ітерації mainloop (after(0) —
+        # виклик із головного потоку main.py:__main__, до запуску mainloop).
+        try:
+            self.app.root.after(0, self._install_web_mode)
+        except Exception as e:
+            print(f"[WEB] schedule web-mode install failed: {e}")
         return True
 
     def _run(self):
@@ -165,6 +211,144 @@ class Bridge:
                     q.put_nowait(line)
                 except queue.Full:
                     pass
+
+    # ---- web-mode paint (Етап 4b) ----------------------------------------
+    def _install_web_mode(self):
+        """Головний потік (after(0)): геометрія + палітра + emit-обгортки.
+
+        Нуль правок у painter.py/painting_palette.py — усе інстансно:
+        - proxy-canvas: winfo_width/height = розмір веб-канваса (гейти
+          _img_rect/хіт-тестів рахують у CSS px сторінки);
+        - палітра 'normal' поза екраном: усі гейти painter перевіряють
+          state != 'withdrawn' (on_press:678, _on_tool_hotkey:455,
+          _on_delete_key:467, _on_alt_press:479) — withdrawn вимкнув би
+          малювання; withdraw() патчимо в no-op, бо main.py:345/1014/1205
+          та ui_manager:838/853 кликають його під час звичайної роботи;
+        - _confirm_delete → True: Tk-модалка на прихованому вікні зависла би
+          брідж; підтвердження робить HTML (context menu / CLEAR);
+        - ctrl+z / ctrl+a йдуть через ГЛОБАЛЬНІ hotkeys (keyboard lib,
+          main.py:2717-2718) — обгортаємо, щоб після них летів emit paint
+          (інакше веб не дізнався б про зміну); JS їх НЕ дублює (подвійний
+          undo).
+        """
+        app = self.app
+        painter = app.painter
+        palette = getattr(app, "drawing_palette", None)
+        try:
+            painter.canvas = _WebCanvasProxy(painter.canvas, 900, 600)
+        except Exception as e:
+            print(f"[WEB] proxy canvas failed: {e}")
+        if palette is not None:
+            try:
+                palette.geometry("+-32000+-32000")
+                palette.deiconify()
+            except Exception as e:
+                print(f"[WEB] palette off-screen failed: {e}")
+            palette.withdraw = lambda *a, **k: None
+        painter._confirm_delete = lambda label: True
+
+        orig_undo = painter.ctrl_z_undo
+
+        def _undo_emit(*a):
+            r = orig_undo(*a)
+            self._emit_paint()
+            return r
+
+        painter.ctrl_z_undo = _undo_emit
+
+        orig_tsa = app._toggle_select_all
+
+        def _tsa_emit(*a):
+            r = orig_tsa(*a)
+            self._emit_paint()
+            return r
+
+        app._toggle_select_all = _tsa_emit
+        print("[WEB] web-mode paint installed (proxy canvas, palette off-screen)")
+
+    def _paint_payload(self):
+        """Повний paint-стан (головний потік): elements + preview + palette.
+
+        Один payload і у відповідь HTTP, і в SSE 'paint' — JS застосовує
+        його одним шляхом (applyPaint)."""
+        app = self.app
+        painter = app.painter
+        palette = getattr(app, "drawing_palette", None)
+        map_id = getattr(app, "current_map_eng", None)
+        local, group = painter.collect_visible(map_id) if map_id else ([], [])
+        preview = None
+        try:
+            ti = getattr(painter, "temp_item", None)
+            if ti:
+                pts = [float(v) for v in painter.canvas.coords(ti)]
+                if len(pts) >= 4:
+                    preview = {
+                        "pts": pts,
+                        "tool": getattr(painter, "active_tool", None),
+                        "color": getattr(palette, "current_color", None)
+                        or getattr(painter, "default_color", "#00ff00"),
+                        "thickness": int(getattr(painter, "_thickness", 3)),
+                    }
+        except Exception:
+            preview = None
+        pal = {
+            "tool": getattr(painter, "active_tool", None),
+            "tool_code": getattr(palette, "_active_tool_code", None) if palette else None,
+            "color": (getattr(palette, "current_color", None) if palette
+                      else None) or getattr(painter, "default_color", "#00ff00"),
+            "thickness": int(getattr(painter, "_thickness", 3)),
+            "size": 1.0,
+            "text": "",
+            "select_all": bool(painter.select_all_active()),
+            "multi_sel": sorted(getattr(painter, "_multi_sel", set()) or []),
+            "edit_idx": int(getattr(painter, "_editing_idx", -1)),
+            "in_edit": False,
+            "edit": None,
+        }
+        if palette is not None:
+            try:
+                pal["size"] = float(palette._size_var.get())
+                pal["text"] = palette.text_var.get()
+                pal["in_edit"] = bool(palette.is_in_edit_mode())
+                obj = getattr(palette, "_edit_obj", None)
+                if obj is not None:
+                    pal["edit"] = {
+                        "type": obj.get("type"),
+                        "text": obj.get("text", ""),
+                        "color": obj.get("color"),
+                        "thickness": obj.get("thickness", pal["thickness"]),
+                        "scale": obj.get("scale", 1.0),
+                        "modes": list(obj.get("modes") or []),
+                        "classes": list(obj.get("classes") or []),
+                        "arrow_start": bool(obj.get("arrow_start")),
+                        "arrow_end": bool(obj.get("arrow_end")),
+                    }
+            except Exception:
+                pass
+        return {
+            "map_id": map_id,
+            "mode": app.selected_battle_mode.get(),
+            "elements": {"local": local, "group": group},
+            "preview": preview,
+            "palette": pal,
+            # клієнт адаптує свій лічильник seq (сторінковий reload / нова
+            # вкладка стартує з 0 — без цього всі події падали б у duplicate)
+            "last_seq": int(self._last_seq),
+        }
+
+    def _emit_paint(self):
+        """SSE 'paint' (головний потік — викликається з emit-обгорток)."""
+        try:
+            payload = self._paint_payload()
+        except Exception:
+            return
+        self.broadcast({"event": "paint", "data": payload,
+                        "ts": round(time.time(), 3)})
+
+    def _broadcast_paint(self, payload):
+        """SSE 'paint' з будь-якого потоку (payload уже зібрано)."""
+        self.broadcast({"event": "paint", "data": payload,
+                        "ts": round(time.time(), 3)})
 
     # ---- Flask routes ----------------------------------------------------
     def _build_flask(self):
@@ -332,6 +516,201 @@ class Bridge:
                 return jsonify({"error": str(e)}), 503
             return jsonify({"map_id": map_id, "local": local, "group": group,
                             "counts": {"local": len(local), "group": len(group)}})
+
+        # ---- Етап 4b: pointer/key/palette → painter.py --------------------
+        @flask_app.post("/api/paint/event")
+        def api_paint_event():
+            d = request.get_json(silent=True) or {}
+            t = str(d.get("t", ""))
+            try:
+                x, y = int(d.get("x", 0)), int(d.get("y", 0))
+            except (TypeError, ValueError):
+                return jsonify({"error": "bad coords"}), 400
+            state = (0x0004 if d.get("ctrl") else 0) | (0x0001 if d.get("shift") else 0)
+            seq = d.get("seq")
+            with bridge._paint_lock:
+                if isinstance(seq, int) and t != "rclick":
+                    if seq <= bridge._last_seq:
+                        # дублікат/retry — віддаємо останній стан без повтору
+                        # (зі свіжим last_seq, щоб клієнт підняв свій seq)
+                        dup = dict(bridge._last_payload or {})
+                        dup["last_seq"] = int(bridge._last_seq)
+                        return jsonify(dup)
+                    bridge._last_seq = seq
+                if t not in ("press", "drag", "release", "rclick"):
+                    return jsonify({"error": "bad t"}), 400
+
+                def work():
+                    p = bridge.app.painter
+                    ev = _FakeEvent(x=x, y=y, state=state)
+                    extra = None
+                    if t == "press":
+                        p.on_press(ev)
+                    elif t == "drag":
+                        p.on_drag(ev)
+                    elif t == "release":
+                        p.on_release(ev)
+                    else:  # rclick — hit-test ТІЛЬКИ (модалку малює HTML)
+                        idx, kind = p._find_object_index_at(x, y)
+                        extra = {"idx": int(idx), "kind": kind}
+                    return extra, bridge._paint_payload()
+
+                try:
+                    extra, payload = bridge.run_on_main(work)
+                except Exception as e:
+                    return jsonify({"error": str(e)}), 503
+            bridge._last_payload = payload
+            if extra is not None:
+                payload = dict(payload)
+                payload.update(extra)
+            else:
+                bridge._broadcast_paint(payload)
+            return jsonify(payload)
+
+        @flask_app.post("/api/paint/key")
+        def api_paint_key():
+            d = request.get_json(silent=True) or {}
+            code = str(d.get("code", ""))
+            ctrl = bool(d.get("ctrl"))
+            phase = str(d.get("phase", "down"))
+            with bridge._paint_lock:
+                def work():
+                    p = bridge.app.painter
+                    # state: 0x0004=Ctrl; 0x0008 — такий саме біт приходить
+                    # від Tk на звичайний V (див. _on_tool_hotkey:458).
+                    if code in ("AltLeft", "AltRight"):
+                        if phase == "down":
+                            p._on_alt_press(_FakeEvent())
+                        else:
+                            p._on_alt_release(_FakeEvent())
+                    elif code == "KeyV":
+                        if ctrl:
+                            p._on_clipboard_key(_FakeEvent(state=0x000C, keycode=86))
+                        else:
+                            p._on_tool_hotkey(_FakeEvent(state=0x0008, keycode=86))
+                    elif code == "KeyC" and ctrl:
+                        p._on_clipboard_key(_FakeEvent(state=0x000C, keycode=67))
+                    elif code == "Delete":
+                        p._on_delete_key(_FakeEvent())
+                    elif code == "Escape":
+                        p.on_escape_deselect(_FakeEvent())
+                    else:
+                        raise ValueError(f"bad key {code}")
+                    return bridge._paint_payload()
+
+                try:
+                    payload = bridge.run_on_main(work)
+                except Exception as e:
+                    return jsonify({"error": str(e)}), 503
+            bridge._last_payload = payload
+            bridge._broadcast_paint(payload)
+            return jsonify(payload)
+
+        @flask_app.post("/api/paint/palette")
+        def api_paint_palette():
+            d = request.get_json(silent=True) or {}
+            action = str(d.get("action", ""))
+            value = d.get("value")
+            # POI-код "x3a" → 0x3A (int, як код у Tk-тулбарі) — ТІЛЬКИ наза́микання:
+            # присвоєння value всередині work() зробило б його локальним
+            # для всього замикання (UnboundLocalError на інших гілках).
+            tool_code = value
+            if action == "tool" and isinstance(tool_code, str) \
+                    and len(tool_code) == 3 and tool_code[0] == "x":
+                try:
+                    tool_code = int(tool_code[1:], 16)
+                except ValueError:
+                    return jsonify({"error": "bad poi code"}), 400
+            with bridge._paint_lock:
+                def work():
+                    app_ = bridge.app
+                    p = app_.painter
+                    pal = getattr(app_, "drawing_palette", None)
+                    if pal is None:
+                        # web-режим завжди має палітру (install вище)
+                        raise RuntimeError("drawing_palette missing")
+                    if action == "tool":
+                        pal._on_toolbar_click(tool_code)
+                    elif action == "color":
+                        pal._set_color(str(value))
+                    elif action == "thickness":
+                        pal._thickness_var.set(int(value or 0))
+                    elif action == "size":
+                        pal._size_var.set(float(value or 0))
+                    elif action == "text":
+                        pal.text_var.set(str(value))
+                    elif action == "class":
+                        # class_vars — command=, не trace → _on_any_change вручну
+                        pal.class_vars[str(value)].set(bool(d.get("checked", True)))
+                        pal._on_any_change()
+                    elif action == "arrow":
+                        var = (pal._arrow_start_var if d.get("field") == "start"
+                               else pal._arrow_end_var)
+                        var.set(bool(d.get("checked", True)))
+                        pal._on_any_change()
+                    elif action == "select_all":
+                        pal._on_select_all_toggle()
+                    elif action == "undo":
+                        p.ctrl_z_undo()  # emit-обгортка з _install_web_mode
+                    elif action == "delete":
+                        pal._delete_selected()
+                    elif action == "clear":
+                        p._do_clear(True)  # підтвердження вже зробив HTML
+                    elif action == "edit_at":
+                        p._edit_object_at(int(value or -1))
+                    elif action == "delete_at":
+                        p._delete_object_at(int(value or -1))
+                    elif action == "deselect":
+                        pal.exit_edit_mode()
+                    elif action == "set_map":
+                        # той самий шлях що Tk-комбобокс: map_var → on_map_select
+                        app_.map_var.set(str(d.get("label", "")))
+                        app_.on_map_select()
+                    elif action == "battle_mode":
+                        app_.selected_battle_mode.set(str(value))
+                        app_._on_battle_mode_changed()
+                    else:
+                        raise ValueError(f"bad action {action}")
+                    return bridge._paint_payload()
+
+                try:
+                    payload = bridge.run_on_main(work)
+                except Exception as e:
+                    return jsonify({"error": str(e)}), 503
+            bridge._last_payload = payload
+            bridge._broadcast_paint(payload)
+            return jsonify(payload)
+
+        @flask_app.post("/api/paint/resize")
+        def api_paint_resize():
+            d = request.get_json(silent=True) or {}
+            try:
+                w, h = int(d.get("w", 0)), int(d.get("h", 0))
+            except (TypeError, ValueError):
+                return jsonify({"error": "bad size"}), 400
+            if not (10 <= w <= 10000 and 10 <= h <= 10000):
+                return jsonify({"error": "bad size"}), 400
+            with bridge._paint_lock:
+                def work():
+                    c = bridge.app.painter.canvas
+                    if isinstance(c, _WebCanvasProxy):
+                        c.set_size(w, h)
+                    return bridge._paint_payload()
+
+                try:
+                    payload = bridge.run_on_main(work)
+                except Exception as e:
+                    return jsonify({"error": str(e)}), 503
+            return jsonify(payload)
+
+        @flask_app.get("/api/paint/state")
+        def api_paint_state():
+            with bridge._paint_lock:
+                try:
+                    payload = bridge.run_on_main(bridge._paint_payload)
+                except Exception as e:
+                    return jsonify({"error": str(e)}), 503
+            return jsonify(payload)
 
         # /api/icons/<path> ------------------------------------------------
         @flask_app.get("/api/icons/<path:rel>")
