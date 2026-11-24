@@ -578,7 +578,9 @@ class WotAssistantHQ:
                 func()
             except Exception as e:
                 print(f"[ШТАБ] Помилка виконання з черги: {e}")
-        self.root.after(50, self.process_queue)
+        # A1 (24.11.2026): 50→5мс — кожен run_on_main чекав до 50мс просто
+        # на злив черги (GET /api/state p50=64мс = ~50 черга + ~14 робота).
+        self.root.after(5, self.process_queue)
 
     def safe_execute(self, func):
         self.thread_queue.append(func)

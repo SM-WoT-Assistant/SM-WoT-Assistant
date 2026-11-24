@@ -293,6 +293,33 @@ pristine ctrl+move ×2 + delta exact), **live HTTP** 15/15 (тимчасовий
 APPDATA, без торкань D3-файлів), **live JS E2E** (shell A: click → tool →
 pointer-події через paint.js → створення на сервері). Регресії: **Gate 2
 65/65**, **Gate 4a ALL PASS**, `test_scheme_coords` 14/14, D3 sha без змін.
+
+**Живий тест користувача → фікси 24.11.2026** (симптоми: «малює з затримкою
+в іншому місці», «решта не працює»):
+- **B-1 — зсув координат (корінь):** клік приходить з web stage (CSS px), а
+  `painter._img_rect()` нормалізує через `app._map_img_rect` — letterbox
+  **Tk**-канваса; JS рендерить через `imageRect` web-стаду. Різні розміри
+  вікон → елемент лягав не туди. Фікс — конвертація на межі мосту
+  (`web_bridge._web_letterbox/_tk_letterbox/_web_to_tk/_tk_to_web`, та сама
+  формула `imageRect`): input web→Tk перед `_FakeEvent`, preview Tk→web у
+  `_paint_preview`. `painter.py`/`mapview.js` — диф 0 (D2). Roundtrip ×6
+  точок + center→center; демо: 17.1% зсув фракції (900×700 web vs 1160×800 Tk).
+- **A1 — затримка:** `main.py:process_queue` `after(50)` → `after(5)` (кожен
+  `run_on_main` чекав до 50мс на злив черги). `GET /api/state` p50 **64 → 33.6ms**.
+- **A2 — подвійний applyPaint:** прибрано `_broadcast_paint` з HTTP
+  paint-хендлерів (кожна подія = 2× rebuild+render: HTTP + SSE); server-initiated
+  (undo/select-all/бойовий синк) лишається в `_emit_paint`.
+- **A3 — важкий drag:** drag відповідає slim `{preview, last_seq, map_id, mode}`;
+  `applyPaint` має гілку partial (тільки preview+render).
+- **C1 — фільтр мап:** `/api/maps` читався лише при старті сторінки → після
+  зміни battle-mode web-комбо лишалось зі старим списком. `refreshMapSel()`
+  після вдалої `battle_mode`-зміни (збереження вибору; мапа випала → перша + change).
+- **C2:** `postJSON` логує HTTP≠200 / fetch-fail у console (раніше мовчки → null).
+- **Гейти 24.11:** B-1 unit ALL PASS; **Gate 2 65/65, Gate 4b 61/61, Gate 4a
+  ALL PASS, coords 14/14**; D3 `map_drawings` sha ідентичний, `saved_schemes`
+  deep-identical. Гейти — тільки послідовно (паралельний прогін дає хибний
+  FAIL через конфлікт мутексу).
+
 **Гейт 4 (залишок):** паритет із AS3-рендером мода, ручний тест на ≥5 мапах,
 лічильники схем = baseline.
 

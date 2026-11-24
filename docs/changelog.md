@@ -2,6 +2,42 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 24.11.2026
+
+- **Web UI живий тест: фікси затримки малювання + зсуву координат + оновлення мап після зміни режиму.**
+  - **B-1 (зсув «малює в іншому місці» — корінь):** клік іде з web stage (CSS px),
+    а `painter._img_rect()` нормалізує через `app._map_img_rect` — letterbox
+    **Tk**-канваса; JS рендерить через `imageRect` web-стаду. Різні розміри →
+    елемент лягав не туди (демонстрація: 17.1% зсув фракції на 900×700 web vs
+    1160×800 Tk). Фікс — конвертація **на межі мосту** у `web_bridge.py`:
+    `_web_letterbox`/`_tk_letterbox`/`_web_to_tk`/`_tk_to_web` (та сама формула
+    `imageRect`, border=20·sc); input web→Tk перед `_FakeEvent`, preview
+    Tk→web у `_paint_preview`. `painter.py`/`mapview.js` — без правок (D2);
+    roundtrip-ідентичність ×6 точок, center→center.
+  - **A1 (затримка ~64мс):** `main.py:process_queue` `after(50)` → `after(5)` —
+    кожен `run_on_main` чекав до 50мс просто на злив черги. Виміряно:
+    `GET /api/state` **p50 33.6ms** (було 64ms).
+  - **A2 (подвійний applyPaint):** прибрано `_broadcast_paint` з 4 HTTP
+    paint-хендлерів (`event|key|palette` + resize) — кожна подія робила
+    2× rebuild+render (HTTP-відповідь + SSE). Server-initiated (undo /
+    select-all / бойовий синк) лишається в `_emit_paint`.
+  - **A3 (важкий payload drag):** drag відповідає slim `{preview, last_seq,
+    map_id, mode}` (елементи/palette під drag не змінюються); `applyPaint`
+    має гілку partial — тільки preview+render.
+  - **C1 (решта не працює — фільтр мап):** `/api/maps` завантажувався лише при
+    старті сторінки → після зміни battle-mode web-комбо лишалось зі старим
+    списком. `refreshMapSel()` після вдалої `battle_mode`-зміни: перезавантаження
+    зі збереженням поточного вибору; якщо мапа випала з фільтра — перехід на
+    першу + `change`-диспатч (set_map + loadMap + loadSchemes).
+  - **C2:** `postJSON` тепер `console.error` при HTTP≠200 / fetch-fail
+    (раніше мовчки → null — 503/таймаут були невидимі).
+  - **Верифікація:** B-1 unit ALL PASS (roundtrip, center, 17.1% delta
+    демонстрація); **Gate 2 65/65, Gate 4b 61/61, Gate 4a ALL PASS,
+    test_scheme_coords 14/14**; D3: `map_drawings` sha ідентичний
+    (03f7e6ab…), `saved_schemes` deep-identical (43/2803). Гейти
+    запускались **послідовно** (паралельний прогін дав хибний FAIL через
+    конфлікт мутексу).
+
 ## 20.11.2026
 
 - **Web UI міграція, Етап 4b: event-shim (pointer/keys/palette → painter.py) — Гейт 4b 61/61 PASS.**

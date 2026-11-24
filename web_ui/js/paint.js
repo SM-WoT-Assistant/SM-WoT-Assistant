@@ -44,8 +44,17 @@
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body || {}),
-    }).then(function (r) { return r.ok ? r.json() : null; })
-      .catch(function () { return null; });
+    }).then(function (r) {
+      if (!r.ok) {
+        /* C2: 503/таймаут мають бути видні в консолі (раніше мовчки → null) */
+        console.error("[paint] HTTP", r.status, path);
+        return null;
+      }
+      return r.json();
+    }).catch(function (err) {
+      console.error("[paint] fetch failed", path, err);
+      return null;
+    });
   }
 
   function sendEvent(t, x, y, ctrl, shift) {
@@ -125,6 +134,10 @@
       }
       var elCount = document.getElementById("elCount");
       if (elCount) elCount.textContent = String(els.length);
+    } else if (st && p.preview !== undefined) {
+      /* A3 slim-drag: тільки прев'ю — елементи/palette не відправлялись */
+      st.preview = p.preview || null;
+      if (g.render) g.render();
     }
     if (p.palette) syncPalette(p.palette);
     if (p.mode) {
@@ -436,10 +449,41 @@
     document.querySelectorAll('input[name="bmode"]'),
     function (r) {
       r.addEventListener("change", function () {
-        sendPalette("battle_mode", r.value);
+        sendPalette("battle_mode", r.value).then(function () {
+          /* C1: фільтр мап змінився у Python — оновити web-комбо,
+             зберігши поточний вибір, якщо мапа лишилась у списку */
+          refreshMapSel();
+        });
       });
     }
   );
+
+  function refreshMapSel() {
+    var sel = document.getElementById("mapSel");
+    if (!sel) return;
+    var prev = sel.value;
+    fetch("/api/maps").then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        var maps = d && d.maps;
+        if (!maps || !maps.length) return;
+        sel.innerHTML = "";
+        maps.forEach(function (m) {
+          var o = document.createElement("option");
+          o.value = m.id;
+          o.textContent = m.name;
+          sel.appendChild(o);
+        });
+        var found = false;
+        for (var i = 0; i < sel.options.length; i++) {
+          if (sel.options[i].value === prev) { found = true; break; }
+        }
+        if (!found && sel.options.length) {
+          /* мапа випала з фільтра нового режиму — перейти на першу */
+          sel.value = sel.options[0].value;
+          sel.dispatchEvent(new Event("change"));
+        }
+      }).catch(function () { /* офлайн — лишаємо старий список */ });
+  }
 
   /* ---------------- resize (проксі-геометрія) ---------------- */
   var rsTimer = 0;

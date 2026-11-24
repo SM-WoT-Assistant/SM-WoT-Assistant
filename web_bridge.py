@@ -212,7 +212,63 @@ class Bridge:
                 except queue.Full:
                     pass
 
-    # ---- web-mode paint (Етап 4b) ----------------------------------------
+    # ---- coordinate conversion (B-1, 24.11.2026) --------------------------
+    # Клік іде з web stage (CSS px), а painter._img_rect() нормалізує через
+    # app._map_img_rect — letterbox Tk-канваса. Різні розміри → зсув.
+    # Конвертуємо на межі мосту: input web→Tk, preview Tk→web.
+    # painter.py / mapview.js лишаються без правок (d2-паритет).
+    def _web_letterbox(self):
+        """Letterbox web stage — та сама формула, що mapview.js:imageRect
+        та map_renderer.show_main_splash (grid_border=20)."""
+        c = self.app.painter.canvas
+        if not isinstance(c, _WebCanvasProxy):
+            return None
+        cw, ch = c.winfo_width(), c.winfo_height()
+        sc = min(cw, ch) / 800.0
+        border = max(5, int(20 * sc))
+        size = min(cw, ch) - 2 * border
+        if size <= 10:
+            return None
+        map_x = border
+        if cw > ch:
+            map_x = border + (cw - 2 * border - size) / 2.0
+        return (float(map_x), float(border), float(size), float(size))
+
+    def _tk_letterbox(self):
+        """Letterbox Tk-канваса — те саме, що повертає painter._img_rect()."""
+        r = getattr(self.app, "_map_img_rect", None)
+        if r is None:
+            return None
+        return (float(r[0]), float(r[1]), float(r[2]), float(r[3]))
+
+    def _web_to_tk(self, x, y):
+        """web CSS px → Tk canvas px. Без листбокса (ще немає мапи) — identity."""
+        web = self._web_letterbox()
+        tk = self._tk_letterbox()
+        if not web or not tk:
+            return float(x), float(y)
+        wx, wy, ws, _wh = web
+        tx, ty, ts, _th = tk
+        if ws <= 0 or ts <= 0:
+            return float(x), float(y)
+        u = (float(x) - wx) / ws
+        v = (float(y) - wy) / ws
+        return tx + u * ts, ty + v * ts
+
+    def _tk_to_web(self, x, y):
+        """Tk canvas px → web CSS px (зворотня для _web_to_tk)."""
+        web = self._web_letterbox()
+        tk = self._tk_letterbox()
+        if not web or not tk:
+            return float(x), float(y)
+        wx, wy, ws, _wh = web
+        tx, ty, ts, _th = tk
+        if ws <= 0 or ts <= 0:
+            return float(x), float(y)
+        u = (float(x) - tx) / ts
+        v = (float(y) - ty) / ts
+        return wx + u * ws, wy + v * ws
+
     def _install_web_mode(self):
         """Головний потік (after(0)): геометрія + палітра + emit-обгортки.
 
@@ -266,6 +322,33 @@ class Bridge:
         app._toggle_select_all = _tsa_emit
         print("[WEB] web-mode paint installed (proxy canvas, palette off-screen)")
 
+    def _paint_preview(self):
+        """Drag-прев'ю: coords temp_item (Tk canvas px) → web CSS px (B-1)."""
+        app = self.app
+        painter = app.painter
+        palette = getattr(app, "drawing_palette", None)
+        try:
+            ti = getattr(painter, "temp_item", None)
+            if not ti:
+                return None
+            pts = [float(v) for v in painter.canvas.coords(ti)]
+            if len(pts) < 4:
+                return None
+            # B-1: input конвертувався web→Tk, прев'ю повертати у web
+            out = []
+            for i in range(0, len(pts), 2):
+                wx, wy = self._tk_to_web(pts[i], pts[i + 1])
+                out.extend((wx, wy))
+            return {
+                "pts": out,
+                "tool": getattr(painter, "active_tool", None),
+                "color": getattr(palette, "current_color", None)
+                or getattr(painter, "default_color", "#00ff00"),
+                "thickness": int(getattr(painter, "_thickness", 3)),
+            }
+        except Exception:
+            return None
+
     def _paint_payload(self):
         """Повний paint-стан (головний потік): elements + preview + palette.
 
@@ -276,21 +359,7 @@ class Bridge:
         palette = getattr(app, "drawing_palette", None)
         map_id = getattr(app, "current_map_eng", None)
         local, group = painter.collect_visible(map_id) if map_id else ([], [])
-        preview = None
-        try:
-            ti = getattr(painter, "temp_item", None)
-            if ti:
-                pts = [float(v) for v in painter.canvas.coords(ti)]
-                if len(pts) >= 4:
-                    preview = {
-                        "pts": pts,
-                        "tool": getattr(painter, "active_tool", None),
-                        "color": getattr(palette, "current_color", None)
-                        or getattr(painter, "default_color", "#00ff00"),
-                        "thickness": int(getattr(painter, "_thickness", 3)),
-                    }
-        except Exception:
-            preview = None
+        preview = self._paint_preview()
         pal = {
             "tool": getattr(painter, "active_tool", None),
             "tool_code": getattr(palette, "_active_tool_code", None) if palette else None,
@@ -542,7 +611,11 @@ class Bridge:
 
                 def work():
                     p = bridge.app.painter
-                    ev = _FakeEvent(x=x, y=y, state=state)
+                    # B-1: web CSS px → Tk canvas px (листбокс різний);
+                    # _FakeEvent зберігає int (як і Tk event.x/y)
+                    xt, yt = bridge._web_to_tk(x, y)
+                    ev = _FakeEvent(x=int(round(xt)), y=int(round(yt)),
+                                    state=state)
                     extra = None
                     if t == "press":
                         p.on_press(ev)
@@ -551,8 +624,17 @@ class Bridge:
                     elif t == "release":
                         p.on_release(ev)
                     else:  # rclick — hit-test ТІЛЬКИ (модалку малює HTML)
-                        idx, kind = p._find_object_index_at(x, y)
+                        idx, kind = p._find_object_index_at(xt, yt)
                         extra = {"idx": int(idx), "kind": kind}
+                    if t == "drag":
+                        # A3: slim — елементи/palette під drag не змінюються
+                        return extra, {
+                            "preview": bridge._paint_preview(),
+                            "last_seq": int(bridge._last_seq),
+                            "map_id": getattr(
+                                bridge.app, "current_map_eng", None),
+                            "mode": bridge.app.selected_battle_mode.get(),
+                        }
                     return extra, bridge._paint_payload()
 
                 try:
@@ -563,8 +645,9 @@ class Bridge:
             if extra is not None:
                 payload = dict(payload)
                 payload.update(extra)
-            else:
-                bridge._broadcast_paint(payload)
+            # A2: без _broadcast_paint — HTTP-відповідь уже несе payload;
+            # подвійний applyPaint (HTTP+SSE) дав 2× rebuild на кожну подію.
+            # Server-initiated (undo/select-all/бойовий синк) лишається в _emit_paint.
             return jsonify(payload)
 
         @flask_app.post("/api/paint/key")
@@ -603,7 +686,7 @@ class Bridge:
                 except Exception as e:
                     return jsonify({"error": str(e)}), 503
             bridge._last_payload = payload
-            bridge._broadcast_paint(payload)
+            # A2: без _broadcast_paint (див. api_paint_event)
             return jsonify(payload)
 
         @flask_app.post("/api/paint/palette")
@@ -678,7 +761,7 @@ class Bridge:
                 except Exception as e:
                     return jsonify({"error": str(e)}), 503
             bridge._last_payload = payload
-            bridge._broadcast_paint(payload)
+            # A2: без _broadcast_paint (див. api_paint_event)
             return jsonify(payload)
 
         @flask_app.post("/api/paint/resize")
