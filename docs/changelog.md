@@ -2,6 +2,33 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 01.12.2026
+
+- **Web UI живий тест 2: release-lag ~900мс (корінь затримки) + баг idx=0 right-click.**
+  - **Корінь затримки «малює з великою затримкою»:** кожен `on_release` і `undo`
+    робив **2 синхронні atomic-записи** на головному потоці: `map_drawings.json`
+    (1.8МБ, ~230мс) + `saved_schemes.json` (1.5МБ, ~230мс) + redraw ≈ **700–900мс**;
+    `opQueue` моста блокувався → наступний клік чекав за собою. Drag сам по собі
+    швидкий (p50 15мс) — «велика затримка» = саме release-ланцюг.
+  - **Фікс B (deferred save):** у `web_bridge._install_web_mode` інстанс-патч
+    `painter.save_drawings`/`_autosave_active_scheme` → `after(250)`-коалесція
+    (dirty-flag; без dirty — no-op). Синхронний `flush_paint_saves()` на
+    quit / зміну мапи / бій (мод читає JSON з диска — memory #2205).
+    `painter.py` diff=0 (інваріант Stage 4b).
+  - **Фікс A (idx=0):** `int(value or -1)` конвертував `value=0` → `-1` —
+    right-click Edit/Delete на **першому** елементі ніколи не спрацьовував.
+    Тепер явний `try: int(value) except: -1`.
+  - **Також:** `tasklist` + `PYTHONUTF8=1` → `UnicodeDecodeError` у reader-потоці
+    → `stdout=None` → крах `_ensure_tray_watcher_running` (байти декодуються
+    вручну з `errors="replace"`).
+  - **Gate 2 D3 інцидент:** перший прогін дав saved_schemes FAIL — причина
+    безумовний `_orig_auto()` на quit навіть без pending (autosave міняв файл);
+    плюс живі проби забруднили дані до 2808/2807. Відновлено з
+    `.bak_pre_web` (43/2803), dirty-flag фікс → **Gate 2 65/65**.
+  - **Верифікація:** Gate 2 **65/65**, Gate 4b **61/61**, Gate 4a ALL PASS,
+    coords 14/14; живий ключ-проб: V/Del/Esc/rclick ✓ (SendInput 40-byte INPUT
+    з shells.py — 32-byte відхилявся, хибні негативи).
+
 ## 24.11.2026
 
 - **Web UI живий тест: фікси затримки малювання + зсуву координат + оновлення мап після зміни режиму.**

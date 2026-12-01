@@ -684,15 +684,19 @@ class WotAssistantHQ:
         if not tray:
             print("[INIT] Tray watcher EXE not found, cannot start")
             return
+        # tasklist віддає OEM-кодування консолі; text=True за PYTHONUTF8=1
+        # декодує як UTF-8 → UnicodeDecodeError у reader-потоці → stdout=None
+        # (крах 27.11.2026). Декодуємо байти самі з errors="replace".
         result = subprocess.run(
             ['tasklist', '/fi', f'IMAGENAME eq {os.path.basename(tray)}'],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, timeout=5,
             creationflags=0x08000000,
         )
+        out = (result.stdout or b"").decode("utf-8", errors="replace").lower()
         # tasklist обрізає Image Name до 25 символів ("SM WoT Assistant Tray Wat")
         # → перевіряємо перші 25 символів basename, інакше кожен старт при
         # запущеному watcher'і породжує дублікат, що миттю вмирає на mutex 183.
-        if os.path.basename(tray)[:25].lower() not in result.stdout.lower():
+        if os.path.basename(tray)[:25].lower() not in out:
             subprocess.Popen([tray], creationflags=0x08000000)
             print(f"[INIT] Tray watcher started: {tray}")
         else:
@@ -1091,6 +1095,11 @@ class WotAssistantHQ:
             # (safe_battle_sync) викликає цей метод для ТІЄЇ Ж мапи — без
             # цього гарда _editing_scheme губився при кожному вході в бій і
             # автозбереження схем мовчки припинялося (редакції зникали).
+            # Web-mode deferred save: записати відкладені save ПЕРЕД скиданням.
+            try:
+                web_bridge.flush_paint_saves()
+            except Exception:
+                pass
             self._editing_scheme = None
             if hasattr(self, 'painter'):
                 self.painter._undo_stack.clear()
@@ -2104,6 +2113,12 @@ class WotAssistantHQ:
         # (tkinter не thread-safe) і дають мерехтіння вікна при вході в бій —
         # той самий корінь, що й у фіксі 339d896 (16.08.2026).
         def _apply_battle_detection():
+            # Web-mode deferred save: мод читає saved_schemes з диска —
+            # відкладені записи мають бути на диску ДО вибору схеми бою.
+            try:
+                web_bridge.flush_paint_saves()
+            except Exception:
+                pass
             # Оновлюємо combobox для мапи бою щоб користувач міг обрати схему
             saved_map = self.current_map_eng
             self.current_map_eng = normalized_map_id
@@ -2322,6 +2337,9 @@ class WotAssistantHQ:
 
     def quit_app(self):
         web_bridge.stop()
+        # Web-mode deferred save: записати відкладені save ДО destroy().
+        # Після stop() — сервер уже не приймає запити, дані в пам'яті ще цілі.
+        web_bridge.flush_paint_saves()
         self._sync_running = False
         if self._tray_icon:
             self._tray_icon.remove()

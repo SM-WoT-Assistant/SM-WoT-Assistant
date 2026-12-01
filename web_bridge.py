@@ -78,6 +78,22 @@ def is_running():
     return bool(b and b.server is not None)
 
 
+# Deferred paint-save flush (web mode). Встановлює _install_web_mode;
+# main.py викликає на quit/map change/battle — до того, як мод прочитає
+# saved_schemes з диска. No-op поза web-режимом.
+_PAINT_FLUSH = None
+
+
+def flush_paint_saves():
+    """Синхронно записати відкладені save (web mode). No-op поза web-режимом."""
+    fn = _PAINT_FLUSH
+    if fn is not None:
+        try:
+            fn()
+        except Exception:
+            pass
+
+
 class _FakeEvent:
     """Стенд-ін для Tk event (Етап 4b): painter читає лише x/y/state/keycode."""
     __slots__ = ("x", "y", "state", "keycode", "keysym")
@@ -321,6 +337,53 @@ class Bridge:
 
         app._toggle_select_all = _tsa_emit
         print("[WEB] web-mode paint installed (proxy canvas, palette off-screen)")
+        # Lag fix 01.12.2026: on_release робив 2 sync-записи (~460ms) на
+        # головному потоці → HTTP-відповідь release блокувалась → «малювання
+        # з великою затримкою». Патчимо ІНСТАНСНО (painter.py = 0, інваріант
+        # Stage 4b): save_drawings/_autosave_active_scheme коалесцуються в
+        # один after(250); flush_paint_saves() — quit/зміна мапи/бій.
+        _orig_save = painter.save_drawings
+        _orig_auto = painter._autosave_active_scheme
+        _box = {"timer": None, "dirty": False}
+
+        def _do_flush():
+            if _box["timer"] is not None:
+                try:
+                    app.root.after_cancel(_box["timer"])
+                except Exception:
+                    pass
+                _box["timer"] = None
+            # Тільки якщо щось реально відкладалось — інакше кожен quit
+            # безумовним autosave міняв saved_schemes (Gate 2 D3 FAIL).
+            if not _box["dirty"]:
+                return
+            _box["dirty"] = False
+            _orig_save()
+            _orig_auto()
+
+        def _schedule(*_a, **_k):
+            _box["dirty"] = True
+            if _box["timer"] is not None:
+                return
+            try:
+                _box["timer"] = app.root.after(250, _run)
+            except Exception:
+                # headless/тести без mainloop — синхронний fallback
+                _do_flush()
+
+        def _run():
+            _box["timer"] = None
+            if not _box["dirty"]:
+                return
+            _box["dirty"] = False
+            _orig_save()
+            _orig_auto()
+
+        painter.save_drawings = lambda *a, **k: _schedule()
+        painter._autosave_active_scheme = lambda *a, **k: _schedule()
+
+        global _PAINT_FLUSH
+        _PAINT_FLUSH = _do_flush
 
     def _paint_preview(self):
         """Drag-прев'ю: coords temp_item (Tk canvas px) → web CSS px (B-1)."""
@@ -740,9 +803,19 @@ class Bridge:
                     elif action == "clear":
                         p._do_clear(True)  # підтвердження вже зробив HTML
                     elif action == "edit_at":
-                        p._edit_object_at(int(value or -1))
+                        # value=0 (перший елемент) — НЕ через `or -1`:
+                        # 0 or -1 → -1, idx 0 був недосяжний (баг 30.11.2026)
+                        try:
+                            idx = int(value)
+                        except (TypeError, ValueError):
+                            idx = -1
+                        p._edit_object_at(idx)
                     elif action == "delete_at":
-                        p._delete_object_at(int(value or -1))
+                        try:
+                            idx = int(value)
+                        except (TypeError, ValueError):
+                            idx = -1
+                        p._delete_object_at(idx)
                     elif action == "deselect":
                         pal.exit_edit_mode()
                     elif action == "set_map":
