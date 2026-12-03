@@ -270,7 +270,8 @@ input[type="range"] { width: 100%; accent-color: var(--acc); cursor: pointer; }
 .mini.blu { background: #334455; color: #99ccff; border-color: transparent; }
 .mini.dis, .mini:disabled { background: #555; color: #888; cursor: default; }
 .mini:disabled:hover { border-color: var(--line); }
-#btnAll { font-weight: bold; }
+/* ALL — тепер кнопка в сітці інструментів (04.12.2026): текст, не іконка */
+#btnAll { font-family: Arial, sans-serif; font-size: 10px; font-weight: bold; letter-spacing: .5px; }
 
 #linked { font-size: 11px; padding: 3px 2px; }
 #palStatus {

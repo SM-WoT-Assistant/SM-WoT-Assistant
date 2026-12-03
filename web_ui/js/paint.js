@@ -29,6 +29,7 @@
   var moveRaf = 0;
   var lastW = 0, lastH = 0;
   var ctxMenu = null, ctxIdx = -1;
+  var epDrag = null;   /* Phase 3: перетягування однієї опорної точки */
 
   /* debug-хук для E2E (прецедент: spike __KEYLOG) — не читається UI */
   window.__paint = { seq: 0, sent: [], applied: 0, paletteSent: [], ver: 3 };
@@ -107,6 +108,11 @@
     window.__paint.applied += 1;
     var g = (window.MapView && window.MapView.glue) || null;
     var st = g && g.st;
+    if (st && p.palette) {
+      /* tool/selAll — для хіт-тесту крапок (select) і шару select-all */
+      st.tool = p.palette.tool || null;
+      st.selAll = !!p.palette.select_all;
+    }
     if (st && p.elements) {
       var els = (p.elements.local || []).concat(p.elements.group || []);
       st.els = els;
@@ -224,6 +230,36 @@
   cv.addEventListener("pointerdown", function (e) {
     if (e.button !== 0) return;
     hideCtx();
+    /* Phase 3 (03.12.2026): перетягування ОДНІЄЇ опорної точки виділеного
+       елемента. Лише select/без інструмента (щоб marker/arrow не блокував
+       малювання) і лише коли крапки видимі (st.sel). press НЕ шлеться —
+       локальний рух, commit одним ep_up на pointerup. */
+    var g0 = window.MapView && window.MapView.glue;
+    var st0 = g0 && g0.st;
+    if (st0 && st0.sel && st0.handles && st0.handles.length
+        && (st0.tool === null || st0.tool === "select")
+        && st0.sel.i !== undefined && st0.sel.i !== null) {
+      var c0 = evXY(e);
+      var hit = null;
+      for (var hi = 0; hi < st0.handles.length; hi++) {
+        var h = st0.handles[hi];
+        if (Math.hypot(c0.x - h.x, c0.y - h.y) <= 9) { hit = h; break; }
+      }
+      if (hit) {
+        var which = (st0.sel.type === "brush")
+          ? (hit.pt === 0 ? "first" : "last")
+          : ((st0.sel.type === "text") ? "pt"
+             : (hit.pt === 0 ? "start" : "end"));
+        epDrag = {
+          pt: hit.pt, which: which, i: st0.sel.i,
+          orig: (st0.sel.coords || []).slice(),
+          coords: (st0.sel.coords || []).slice(),
+        };
+        try { cv.setPointerCapture(e.pointerId); } catch (_) { /* synthetic */ }
+        e.preventDefault();
+        return;
+      }
+    }
     try { cv.setPointerCapture(e.pointerId); } catch (_) { /* synthetic */ }
     pressing = true;
     var c = evXY(e);
@@ -231,6 +267,34 @@
   });
 
   cv.addEventListener("pointermove", function (e) {
+    if (epDrag) {
+      var gd = window.MapView && window.MapView.glue;
+      var st = gd && gd.st;
+      if (!st || !gd.render) return;
+      var R = window.MapView.imageRect(stage.clientWidth, stage.clientHeight);
+      if (!R) return;
+      var cd = evXY(e);
+      var nx = (cd.x - R.x) / R.size, ny = (cd.y - R.y) / R.size;
+      nx = Math.max(0, Math.min(1, nx));
+      ny = Math.max(0, Math.min(1, ny));
+      var co = epDrag.coords.slice();
+      if (epDrag.which === "end" || epDrag.which === "last") {
+        co[co.length - 2] = nx; co[co.length - 1] = ny;
+      } else {
+        co[0] = nx; co[1] = ny;
+      }
+      epDrag.coords = co;
+      st.sel = { type: st.sel.type, coords: co.slice(), i: epDrag.i };
+      var els = (st.els || []).slice();
+      if (els[epDrag.i]) {
+        els[epDrag.i] = Object.assign({}, els[epDrag.i],
+                                      { coords: co.slice() });
+        st.els = els;
+        st.primsEls = null;   /* force rebuild display list */
+      }
+      gd.render();
+      return;
+    }
     if (!pressing) return;
     pendingMove = { e: e, c: evXY(e) };
     if (!moveRaf) {
@@ -244,7 +308,43 @@
     }
   });
 
+  function cancelEpDrag() {
+    if (!epDrag) return false;
+    var g0 = window.MapView && window.MapView.glue;
+    var st0 = g0 && g0.st;
+    if (st0 && st0.sel) {
+      var co0 = epDrag.orig.slice();
+      st0.sel = { type: st0.sel.type, coords: co0, i: epDrag.i };
+      var els0 = (st0.els || []).slice();
+      if (els0[epDrag.i]) {
+        els0[epDrag.i] = Object.assign({}, els0[epDrag.i],
+                                       { coords: co0.slice() });
+        st0.els = els0;
+        st0.primsEls = null;
+      }
+      if (g0.render) g0.render();
+    }
+    epDrag = null;
+    return true;
+  }
+
   function finishDrag(e) {
+    if (epDrag) {
+      var d0 = epDrag;
+      epDrag = null;
+      var c0 = evXY(e);
+      enqueue(function () {
+        seq += 1;
+        window.__paint.seq = seq;
+        window.__paint.sent.push(
+          "ep_up:" + Math.round(c0.x) + "," + Math.round(c0.y));
+        return postJSON("/api/paint/event", {
+          t: "ep_up", which: d0.which,
+          x: Math.round(c0.x), y: Math.round(c0.y), seq: seq,
+        }).then(applyPaint);
+      });
+      return;
+    }
     if (!pressing) return;
     pressing = false;
     if (moveRaf) {
@@ -261,7 +361,10 @@
   }
 
   cv.addEventListener("pointerup", finishDrag);
-  cv.addEventListener("pointercancel", finishDrag);
+  cv.addEventListener("pointercancel", function (e) {
+    if (cancelEpDrag()) return;
+    finishDrag(e);
+  });
 
   /* right-click: hit-test на сервері → HTML-меню */
   cv.addEventListener("contextmenu", function (e) {
@@ -335,6 +438,13 @@
     if (inField) {
       if (e.code === "Escape") e.target.blur();
       return;   /* V у полі = текст (гард як _clipboard_focus_in_field) */
+    }
+    if (epDrag) {
+      /* Esc під час перетягування крапки = локальний відкат (сервер не
+         мутувався, тож стан на диску недоторканий) */
+      cancelEpDrag();
+      e.preventDefault();
+      return;
     }
     var ctrl = e.ctrlKey || e.metaKey;
     /* Ctrl+Z / Ctrl+A робить ГЛОБАЛЬНИЙ keyboard lib (Tk-головний потік) —

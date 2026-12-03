@@ -20,12 +20,15 @@ $$(".vbtn").forEach(b => b.addEventListener("click", () => {
 
 /* ---------------- palette: tool buttons (single active) ---------------- */
 let activeTool = null;
-$$(".tbtn").forEach(b => b.addEventListener("click", () => {
-  $$(".tbtn").forEach(x => x.classList.remove("on"));
-  if (activeTool === b.dataset.tool) { activeTool = null; }
-  else { activeTool = b.dataset.tool; b.classList.add("on"); }
-  setStatus(activeTool ? "tool: " + b.dataset.tool : "tool: off");
-}));
+$$(".tbtn").forEach(b => {
+  if (!b.dataset.tool) return;   /* btnAll — не інструмент (select_all) */
+  b.addEventListener("click", () => {
+    $$(".tbtn").forEach(x => x.classList.remove("on"));
+    if (activeTool === b.dataset.tool) { activeTool = null; }
+    else { activeTool = b.dataset.tool; b.classList.add("on"); }
+    setStatus(activeTool ? "tool: " + b.dataset.tool : "tool: off");
+  });
+});
 
 /* caption counter */
 const txtIn = $("#txtIn");

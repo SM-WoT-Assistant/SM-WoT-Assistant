@@ -535,11 +535,12 @@ var MapView = (function () {
     }
 
     /* маркер виділеного елемента (03.12.2026): НЕ рамка навколо об'єкта, а
-       точки-маніпулятори на його опорних точках — біле ядро + бурштинове
-       кільце + м'яке світло. marker/arrow — обидва кінці, brush — перша й
-       остання точка, text/POI — одна точка. */
+       біло-сірі точки-маніпулятори на опорних точках (під елементами —
+       користувач просив «під елементи, без кольорів»). marker/arrow —
+       обидва кінці, brush — перша й остання, text/POI — одна точка.
+       Повертає екранні позиції крапок для хіт-тесту (st.handles). */
     function drawSelection(sel, R) {
-      if (!sel || !sel.coords || sel.coords.length < 2) return;
+      if (!sel || !sel.coords || sel.coords.length < 2) return [];
       var c = sel.coords, pts = [];
       if (sel.type === "brush") {
         if (c.length >= 4) {
@@ -550,21 +551,24 @@ var MapView = (function () {
       } else if (c.length >= 4) {
         pts = [[c[0], c[1]], [c[2], c[3]]];
       }
+      var out = [];
       for (var i = 0; i < pts.length; i++) {
         var x = R.x + pts[i][0] * R.size;
         var y = R.y + pts[i][1] * R.size;
+        out.push({ x: x, y: y });
         ctx.beginPath();
         ctx.arc(x, y, 9, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(255,170,0,0.20)";
+        ctx.fillStyle = "rgba(255,255,255,0.16)";
         ctx.fill();
         ctx.beginPath();
         ctx.arc(x, y, 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = "#ffffff";
+        ctx.fillStyle = "#f2f2f2";
         ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = "#ffaa00";
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#8f8f8f";
         ctx.stroke();
       }
+      return out;
     }
 
     function render() {
@@ -590,6 +594,20 @@ var MapView = (function () {
         var layer = gridPrims(st.data, internal, R, cssW, cssH)
           .concat(basesPrims(st.data, internal, R, cssW, cssH));
         renderPrims(ctx, layer, 0, 0);
+      }
+      /* шар виділення — ПІД елементами (03.12.2026): крапки-маніпулятори
+         видимого виділеного елемента; при select-all — на всіх елементах.
+         st.handles — екранні позиції для хіт-тесту перетягування точки. */
+      st.handles = [];
+      if (st.sel) {
+        var hs = drawSelection(st.sel, R);
+        for (var hi = 0; hi < hs.length; hi++) {
+          st.handles.push({ pt: hi, x: hs[hi].x, y: hs[hi].y });
+        }
+      } else if (st.selAll && st.els && st.els.length) {
+        for (var si = 0; si < st.els.length; si++) {
+          drawSelection(st.els[si], R);
+        }
       }
       if (st.els && st.els.length) {
         if (st.primsEls !== st.els || st.primsSize !== R.size) {
@@ -618,8 +636,6 @@ var MapView = (function () {
         } catch (_) { /* прев'ю не критичне для рендеру */ }
       }
       if (hint) hint.classList.toggle("hide", !!st.img);
-      /* виділення — ПОВЕРХ усього (після прев'ю) */
-      if (st.sel) drawSelection(st.sel, R);
     }
 
     function loadMap(id) {

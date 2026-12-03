@@ -516,9 +516,14 @@ class Bridge:
                 if idx < len(objs):
                     el = objs[idx]
                     coords = el.get("coords") or []
-                    if len(coords) >= 2 and any(v is el for v in local):
+                    vis_i = next((i for i, v in enumerate(local) if v is el),
+                                 None)
+                    if len(coords) >= 2 and vis_i is not None:
                         sel = {"type": el.get("type"),
-                               "coords": [float(c) for c in coords]}
+                               "coords": [float(c) for c in coords],
+                               # індекс у visible-списку (local+group) —
+                               # для локального перетягування крапки (Phase 3)
+                               "i": int(vis_i)}
         except Exception:
             sel = None
         return {
@@ -532,6 +537,52 @@ class Bridge:
             # вкладка стартує з 0 — без цього всі події падали б у duplicate)
             "last_seq": int(self._last_seq),
         }
+
+    def _apply_endpoint(self, which, xt, yt):
+        """Перетягування ОДНІЄЇ опорної точки виділеного елемента (Phase 3).
+
+        Головний потік (виклик з run_on_main). Ціль — painter._editing_idx:
+        marker/arrow → start/end; brush → first/last; text/POI → pt (єдина).
+        Змінюється ЛИШЕ ця точка, решта координат — байт-у-байт як були.
+        Undo — наявний формат ("move", ...) → painter.py лишається diff=0.
+        """
+        app = self.app
+        painter = app.painter
+        map_id = getattr(app, "current_map_eng", None)
+        idx = int(getattr(painter, "_editing_idx", -1))
+        if not map_id or idx < 0:
+            return False
+        objs = painter.drawings.get(map_id) or []
+        if idx >= len(objs):
+            return False
+        obj = objs[idx]
+        coords = list(obj.get("coords") or [])
+        org_x, org_y, cw, ch = painter._img_rect()
+        if cw < 10 or ch < 10 or len(coords) < 2:
+            return False
+        nx = min(max((float(xt) - org_x) / cw, 0.0), 1.0)
+        ny = min(max((float(yt) - org_y) / ch, 0.0), 1.0)
+        if which in ("start", "first") or (which == "pt" and len(coords) < 4):
+            coords[0], coords[1] = nx, ny
+        elif which in ("end", "last") and len(coords) >= 4:
+            coords[-2], coords[-1] = nx, ny
+        elif which == "pt":
+            coords[0], coords[1] = nx, ny
+        else:
+            return False
+        prev_norm = obj.get("norm")
+        painter._undo_stack.append(("move", map_id, idx, {
+            "coords": list(obj.get("coords") or []),
+            "class_icon_coords": [],
+            "text_coords": [],
+            "had_norm": prev_norm,
+        }))
+        obj["coords"] = coords
+        obj["norm"] = "img"
+        painter.redraw()
+        painter.save_drawings()  # у web-режимі — debounced інстанс-патч
+        painter._autosave_active_scheme()
+        return True
 
     def _emit_paint(self):
         """SSE 'paint' (головний потік — викликається з emit-обгорток)."""
@@ -734,7 +785,7 @@ class Bridge:
                         dup["last_seq"] = int(bridge._last_seq)
                         return jsonify(dup)
                     bridge._last_seq = seq
-                if t not in ("press", "drag", "release", "rclick"):
+                if t not in ("press", "drag", "release", "rclick", "ep_up"):
                     return jsonify({"error": "bad t"}), 400
 
                 def work():
@@ -749,6 +800,14 @@ class Bridge:
                         # painter — зберігаємо останню drag-точку в Tk px
                         bridge._last_drag_tk = (ev.x, ev.y)
                     extra = None
+                    if t == "ep_up":
+                        # Phase 3 (03.12.2026): перетягнуто ОДНУ точку
+                        # виділеного елемента (локальний прев'ю вже в браузері)
+                        ok = bridge._apply_endpoint(
+                            str(d.get("which", "")), xt, yt)
+                        if not ok:
+                            raise ValueError("ep_up: no editable selection")
+                        return None, bridge._paint_payload()
                     if t == "press":
                         p.on_press(ev)
                     elif t == "drag":

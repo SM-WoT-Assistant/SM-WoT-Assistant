@@ -118,6 +118,10 @@ def section_static() -> None:
           "glue.st = st" in mv and "glue.render = render" in mv
           and "glue.loadMap = loadMap" in mv)
     check("mapview.js preview layer", "st.preview" in mv)
+    check("mapview.js selection layer (under elements, handles)",
+          "drawSelection" in mv and "st.handles" in mv
+          and "st.selAll" in mv)
+    check("paint.js ep_up endpoint drag", '"ep_up"' in pj or "ep_up" in pj)
     check("MapView.glue exported", "glue: glue" in mv)
 
     # index.html loads paint.js after mapview.js
@@ -606,6 +610,23 @@ def section_live_http(real_sha_before: str) -> None:
         nd = len(rd["elements"]["local"]) + len(rd["elements"]["group"])
         check("duplicate seq ignored", nd == n1, f"n={nd} vs {n1}")
 
+        # U (03.12.2026): «виділити все» — стан + товщина по ВСІХ елементах
+        sa = _http("POST", base + "/api/paint/palette", {"action": "select_all"})
+        check("select-all toggles on",
+              sa.get("palette", {}).get("select_all") is True,
+              str(sa.get("palette", {}).get("select_all")))
+        _http("POST", base + "/api/paint/palette",
+              {"action": "thickness", "value": 9})
+        st_sa = _http("GET", base + "/api/paint/state")
+        th_all = [e.get("thickness") for e in st_sa["elements"]["local"]
+                  if e.get("type") in ("marker", "arrow", "brush")]
+        check("select-all applies thickness to all",
+              bool(th_all) and all(t == 9 for t in th_all), str(th_all))
+        sa2 = _http("POST", base + "/api/paint/palette",
+                    {"action": "select_all"})
+        check("select-all toggles off",
+              sa2.get("palette", {}).get("select_all") is False)
+
         # undo → exact restore
         ru = _http("POST", base + "/api/paint/palette", {"action": "undo"})
         nu = len(ru["elements"]["local"]) + len(ru["elements"]["group"])
@@ -657,6 +678,93 @@ def section_live_http(real_sha_before: str) -> None:
               len(bu["elements"]["local"])
               + len(bu["elements"]["group"]) == n0)
 
+        # Phase 3 (03.12.2026): перетягування ОДНІЄЇ опорної точки.
+        # УВАГА: на temp-APPDATA стартова мапа (Берлін) отримує base-схему
+        # через автозавантаження — індекс 0 НЕ наш елемент. Беремо авто-
+        # виділення з release-відповіді (on_release → _edit_object_at(len-1)).
+        # marker: end рухається, start — ТОЧНО незмінний; undo повертає все.
+        _http("POST", base + "/api/paint/palette",
+              {"action": "tool", "value": "marker"})
+        _http("POST", base + "/api/paint/event",
+              {"t": "press", "x": 200, "y": 200, "seq": 40})
+        r_ep = _http("POST", base + "/api/paint/event",
+                     {"t": "release", "x": 320, "y": 240, "seq": 41})
+        sel_ep = r_ep.get("sel") or {}
+        v_i = sel_ep.get("i")
+        check("ep: new marker auto-selected",
+              isinstance(v_i, int) and sel_ep.get("type") == "marker",
+              str(sel_ep)[:120])
+        local_ep = r_ep["elements"]["local"] or []
+        if not isinstance(v_i, int) or not (0 <= v_i < len(local_ep)):
+            v_i = len(local_ep) - 1   # створений елемент — останній
+        el0 = local_ep[v_i]
+        c_old = list(el0.get("coords") or [])
+        ep1 = _http("POST", base + "/api/paint/event",
+                    {"t": "ep_up", "which": "end", "x": 460, "y": 260,
+                     "seq": 42})
+        el1 = (ep1["elements"]["local"] or [])[v_i]
+        c_new = list(el1.get("coords") or [])
+        check("ep: end point moved",
+              len(c_new) == 4
+              and (c_new[2] != c_old[2] or c_new[3] != c_old[3]),
+              f"old={c_old} new={c_new}")
+        check("ep: start point unchanged exactly",
+              c_new[:2] == c_old[:2], f"old={c_old} new={c_new}")
+        check("ep: norm stamped img", el1.get("norm") == "img",
+              str(el1.get("norm")))
+        _http("POST", base + "/api/paint/palette", {"action": "undo"})
+        s_r = _http("GET", base + "/api/paint/state")
+        el_r = (s_r["elements"]["local"] or [])[v_i]
+        check("ep: undo restores exact coords",
+              list(el_r.get("coords") or []) == c_old,
+              f"want={c_old} got={el_r.get('coords')}")
+        _http("POST", base + "/api/paint/palette", {"action": "undo"})
+        s_c = _http("GET", base + "/api/paint/state")
+        check("ep: second undo removes marker",
+              len(s_c["elements"]["local"])
+              + len(s_c["elements"]["group"]) == n0)
+
+        # brush: first-точка рухається, решта — байт-у-байт; undo — точно.
+        _http("POST", base + "/api/paint/palette",
+              {"action": "tool", "value": "brush"})
+        _http("POST", base + "/api/paint/event",
+              {"t": "press", "x": 200, "y": 300, "seq": 50})
+        _http("POST", base + "/api/paint/event",
+              {"t": "drag", "x": 260, "y": 320, "seq": 51})
+        _http("POST", base + "/api/paint/event",
+              {"t": "drag", "x": 320, "y": 360, "seq": 52})
+        r_br = _http("POST", base + "/api/paint/event",
+                     {"t": "release", "x": 360, "y": 380, "seq": 53})
+        sel_br = r_br.get("sel") or {}
+        v_bi = sel_br.get("i")
+        check("ep brush: new brush auto-selected",
+              isinstance(v_bi, int) and sel_br.get("type") == "brush",
+              str(sel_br)[:120])
+        local_br = r_br["elements"]["local"] or []
+        if not isinstance(v_bi, int) or not (0 <= v_bi < len(local_br)):
+            v_bi = len(local_br) - 1
+        cb_old = list(local_br[v_bi].get("coords") or [])
+        ep2 = _http("POST", base + "/api/paint/event",
+                    {"t": "ep_up", "which": "first", "x": 180, "y": 280,
+                     "seq": 54})
+        cb_new = list((ep2["elements"]["local"] or [])[v_bi]
+                      .get("coords") or [])
+        check("ep brush: first point moved",
+              (cb_new[0] != cb_old[0] or cb_new[1] != cb_old[1]),
+              f"old={cb_old[:4]} new={cb_new[:4]}")
+        check("ep brush: other points unchanged exactly",
+              cb_new[2:] == cb_old[2:], f"old={cb_old} new={cb_new}")
+        _http("POST", base + "/api/paint/palette", {"action": "undo"})
+        sb2 = _http("GET", base + "/api/paint/state")
+        cb_back = list((sb2["elements"]["local"] or [])[v_bi]
+                       .get("coords") or [])
+        check("ep brush: undo restores exact coords",
+              cb_back == cb_old, f"want={cb_old} got={cb_back}")
+        _http("POST", base + "/api/paint/palette", {"action": "undo"})
+        check("ep brush: second undo removes brush",
+              len(_http("GET", base + "/api/paint/state")["elements"]["local"])
+              == n0)
+
         # SSE end-to-end (фікс Ctrl+Z): server-initiated undo → кадр
         # 'event: paint' з голим payload (раніше event-рядка не було взагалі,
         # тож addEventListener("paint") у браузері не спрацьовував).
@@ -679,9 +787,9 @@ def section_live_http(real_sha_before: str) -> None:
             _http("POST", base + "/api/paint/palette",
                   {"action": "tool", "value": "marker"})
             _http("POST", base + "/api/paint/event",
-                  {"t": "press", "x": 260, "y": 320, "seq": 30})
+                  {"t": "press", "x": 260, "y": 320, "seq": 60})
             _http("POST", base + "/api/paint/event",
-                  {"t": "release", "x": 340, "y": 320, "seq": 31})
+                  {"t": "release", "x": 340, "y": 320, "seq": 61})
             _http("POST", base + "/api/paint/palette", {"action": "undo"})
             frame_ev, frame_data = "", None
             while time.time() < dl:
@@ -806,6 +914,77 @@ window.__e2e_after = null;
 })();
 '''
 
+E2E_SELECT = r'''
+window.__e2e_sel = null;
+(function () {
+  try {
+    var b = document.querySelector('.tbtn[data-tool="select"]');
+    if (!b) { window.__e2e_sel = {err: "no select btn"}; return; }
+    b.click();
+    window.__e2e_sel = {ok: true};
+  } catch (e) { window.__e2e_sel = {err: String(e)}; }
+})();
+'''
+
+E2E_EP = r'''
+window.__e2e_ep = null;
+(async function () {
+  try {
+    var g = window.MapView && window.MapView.glue;
+    var st = g && g.st;
+    if (!st) { window.__e2e_ep = {err: "no st"}; return; }
+    var cv = document.getElementById("cv");
+    var r = cv.getBoundingClientRect();
+    function pe(type, x, y) {
+      cv.dispatchEvent(new PointerEvent(type, {
+        button: 0, bubbles: true, pointerId: 9,
+        clientX: r.left + x, clientY: r.top + y,
+      }));
+    }
+    /* Після вибору select-інструмента виділення знято (штатний
+       exit_edit_mode) — повторно вибираємо елемент кліком по його
+       стартовій точці (саме «повторне виділення при зажиманні ЛКМ»). */
+    if (!st.sel) {
+      pe("pointerdown", 240, 240);
+      await new Promise(function (q) { setTimeout(q, 120); });
+      pe("pointerup", 240, 240);
+      await new Promise(function (q) { setTimeout(q, 800); });
+    }
+    var deadline = Date.now() + 4000;
+    while ((!st.handles || st.handles.length < 2) && Date.now() < deadline) {
+      await new Promise(function (q) { setTimeout(q, 100); });
+    }
+    if (!st.handles || st.handles.length < 2) {
+      window.__e2e_ep = {err: "no handles", sel: st.sel || null};
+      return;
+    }
+    var i = (st.sel && st.sel.i);
+    if (i === undefined || i === null) {
+      window.__e2e_ep = {err: "no selected index", sel: st.sel || null};
+      return;
+    }
+    var before = null;
+    try {
+      var rr = await fetch("/api/paint/state");
+      var s0 = await rr.json();
+      before = ((s0.elements.local || [])[i] || {}).coords || null;
+    } catch (_) {}
+    var h = st.handles[1];
+    pe("pointerdown", h.x, h.y);
+    await new Promise(function (q) { setTimeout(q, 60); });
+    pe("pointermove", h.x + 45, h.y + 25);
+    await new Promise(function (q) { setTimeout(q, 60); });
+    pe("pointerup", h.x + 45, h.y + 25);
+    await new Promise(function (q) { setTimeout(q, 900); });
+    var rr2 = await fetch("/api/paint/state");
+    var s1 = await rr2.json();
+    var after = ((s1.elements.local || [])[i] || {}).coords || null;
+    window.__e2e_ep = {ok: true, before: before, after: after,
+                       sent: window.__paint.sent.slice(-3)};
+  } catch (e) { window.__e2e_ep = {err: String(e)}; }
+})();
+'''
+
 POLL = "JSON.stringify(window.%s)"
 
 def call(script):
@@ -837,6 +1016,11 @@ def run():
         time.sleep(1.0)                      # payload -> applyPaint
         call(KICK_AFTER)
         result["after"] = poll("__e2e_after") or {"err": "after timeout"}
+        call(E2E_SELECT)
+        result["sel"] = poll("__e2e_sel") or {"err": "select timeout"}
+        time.sleep(0.6)
+        call(E2E_EP)
+        result["ep"] = poll("__e2e_ep", timeout=12) or {"err": "ep timeout"}
     except Exception as e:  # noqa: BLE001
         result["err"] = repr(e)
     time.sleep(0.2)
@@ -923,6 +1107,17 @@ def section_live_js(real_sha_before: str) -> None:
                       str(after))
             else:
                 check("JS E2E measured els", False, str(res))
+            # Phase 3: синтетичне перетягування крапки кінця елемента
+            selr = res.get("sel") or {}
+            check("JS select tool clicked", selr.get("ok") is True, str(selr))
+            ep = res.get("ep") or {}
+            b4, a4 = ep.get("before"), ep.get("after")
+            ok_ep = (isinstance(b4, list) and isinstance(a4, list)
+                     and len(b4) == 4 and len(a4) == 4
+                     and b4[0] == a4[0] and b4[1] == a4[1]
+                     and (b4[2] != a4[2] or b4[3] != a4[3]))
+            check("JS handle drag moved ONLY the end point", ok_ep,
+                  str(ep)[:220])
         # D3 ще раз після JS-прогону
         real = os.path.join(os.environ.get("APPDATA", ""),
                             "SM WoT Assistant", "map_drawings.json")
