@@ -215,7 +215,10 @@ def publish_base_scheme(drawing_id, scheme, on_done=None):
             on_done(False, "admin_creds.json missing")
         return
     try:
-        url = admin_auth._rtdb_url_with_token(f"base_schemes/{drawing_id}")
+        # _rtdb_url_with_token очікує ПОВНИЙ URL (memory #2004); відносний
+        # шлях давав requests "Invalid URL 'base_schemes/...'" (фікс 04.12.2026).
+        url = admin_auth._rtdb_url_with_token(
+            firebase_reporter._rtdb_url(f"base_schemes/{drawing_id}"))
         if not url:
             if on_done:
                 on_done(False, "no admin token")
@@ -237,7 +240,8 @@ def delete_base_scheme(drawing_id, on_done=None):
             on_done(False, "admin_creds.json missing")
         return
     try:
-        url = admin_auth._rtdb_url_with_token(f"base_schemes/{drawing_id}")
+        url = admin_auth._rtdb_url_with_token(
+            firebase_reporter._rtdb_url(f"base_schemes/{drawing_id}"))
         if not url:
             if on_done:
                 on_done(False, "no admin token")
