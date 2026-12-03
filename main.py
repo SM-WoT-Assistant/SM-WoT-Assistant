@@ -143,6 +143,7 @@ class WotAssistantHQ:
         self._tray_icon = None
         self._hidden_by_f10 = False
         self._hidden_by_battle = False  # battle: window withdrawn (mod draws on the minimap)
+        self._hidden_by_web = False  # web shell owns UI (3A): Tk withdrawn until /api/web/closed
         self._battle_edit_return = None  # after-id повернення в edit після бою (скасовується при новому бою)
         self.active_group_id = "public"
         self._cached_groups = {}
@@ -530,7 +531,7 @@ class WotAssistantHQ:
                 pass
 
     def _lift_overlay(self):
-        if self._hidden_by_f10:
+        if self._hidden_by_f10 or self._hidden_by_web:
             return
         if hasattr(self, '_po_win') and self._po_win.winfo_exists() and self._po_win.state() != "withdrawn":
             self._po_place_top()
@@ -543,7 +544,7 @@ class WotAssistantHQ:
             self._po_win.withdraw()
 
     def _on_root_show(self, event=None):
-        if self._hidden_by_f10:
+        if self._hidden_by_f10 or self._hidden_by_web:
             return
         if self.active_view == "maps" and hasattr(self, '_po_win') and self._po_win.winfo_exists():
             if not getattr(self, '_startup_complete', False):
@@ -947,6 +948,9 @@ class WotAssistantHQ:
         if self._hidden_by_f10:
             _win_dbg('show src=%s -> stays in tray (f10)' % source)
             return  # the user sent it to the tray - keep it there
+        if self._hidden_by_web:
+            _win_dbg('show src=%s -> stays hidden (web shell)' % source)
+            return  # 3A: web window owns the UI until it closes
         try:
             self.root.deiconify()
             if (self.active_view == "maps" and hasattr(self, '_po_win')
@@ -974,7 +978,7 @@ class WotAssistantHQ:
         if hasattr(self, '_po_win') and self._po_win.winfo_exists():
             self._po_win.withdraw()
             self.root.update_idletasks()
-            if not self._hidden_by_battle:
+            if not self._hidden_by_battle and not self._hidden_by_web:
                 self._po_win.deiconify()
             self._sync_po_pos()
             self.painter.redraw()
@@ -1004,6 +1008,8 @@ class WotAssistantHQ:
 
     def toggle_visibility(self):
         """Приховати/Показати вікно (F10) — згортання в системний трей"""
+        if self._hidden_by_web:
+            return  # 3A: web shell owns the UI; restore via /api/web/closed
         if self.root.state() == "withdrawn":
             self._restore_from_tray()
         else:
@@ -1027,6 +1033,8 @@ class WotAssistantHQ:
 
     def _restore_from_tray(self):
         """Відновити програму з системного трею"""
+        if self._hidden_by_web:
+            return  # 3A: web shell owns the UI; restore via /api/web/closed
         if self._tray_icon:
             self._tray_icon.remove()
         self._tray_icon = None
@@ -1111,7 +1119,8 @@ class WotAssistantHQ:
             self.drawing_palette.exit_edit_mode()
         self.map_renderer.show_main_splash()
         if (self.active_view == "maps" and not self._hidden_by_battle
-                and hasattr(self, '_po_win') and self._po_win.winfo_exists() and not self._hidden_by_f10):
+                and hasattr(self, '_po_win') and self._po_win.winfo_exists()
+                and not self._hidden_by_f10 and not self._hidden_by_web):
             if self._po_win.state() == "withdrawn":
                 self._po_win.deiconify()
                 self._sync_po_pos()
@@ -1139,7 +1148,7 @@ class WotAssistantHQ:
         self._restore_overlay_state()
 
     def _restore_overlay_state(self):
-        if self._hidden_by_f10:
+        if self._hidden_by_f10 or self._hidden_by_web:
             return
         if not hasattr(self, '_po_win') or not self._po_win.winfo_exists():
             return
@@ -2917,9 +2926,10 @@ class WotAssistantHQ:
             return
 
         try:
-            self.root.deiconify()
-            self.root.lift()
-            self.root.focus_force()
+            if not self._hidden_by_web:
+                self.root.deiconify()
+                self.root.lift()
+                self.root.focus_force()
         except Exception as e:
             print(f"[INIT] Помилка показу головного вікна: {e}")
 
@@ -2952,7 +2962,7 @@ class WotAssistantHQ:
             self.root.after(100, self._finish_startup_overlay)
 
     def _finish_startup_overlay(self):
-        if self.active_view != "maps" or self._hidden_by_f10:
+        if self.active_view != "maps" or self._hidden_by_f10 or self._hidden_by_web:
             return
         if hasattr(self, '_po_win') and self._po_win.winfo_exists():
             self._po_win.deiconify()
@@ -3043,6 +3053,8 @@ class WotAssistantHQ:
         self.splash.update_idletasks()
 
     def _startup_show_failsafe(self):
+        if self._hidden_by_web:
+            return  # 3A: web shell owns the UI — do not force-show Tk
         try:
             if self.root.state() == "withdrawn":
                 sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()

@@ -336,6 +336,19 @@ class Bridge:
             return r
 
         app._toggle_select_all = _tsa_emit
+
+        # 3A: Tk-вікно + оверлей ховаємо — web-shell володіє UI (інакше Tk
+        # стоїть ПІД web-вікном і малює ту саму схему = «друга зсунута схема»).
+        # Відновлення: POST /api/web/closed (shells.py events.closed).
+        try:
+            app._hidden_by_web = True
+            app.root.withdraw()
+            if getattr(app, "_po_win", None) is not None and app._po_win.winfo_exists():
+                app._po_win.withdraw()
+            print("[WEB] Tk main window withdrawn (web shell owns UI)")
+        except Exception as e:
+            print(f"[WEB] hide Tk failed: {e}")
+
         print("[WEB] web-mode paint installed (proxy canvas, palette off-screen)")
         # Lag fix 01.12.2026: on_release робив 2 sync-записи (~460ms) на
         # головному потоці → HTTP-відповідь release блокувалась → «малювання
@@ -867,6 +880,40 @@ class Bridge:
                 except Exception as e:
                     return jsonify({"error": str(e)}), 503
             return jsonify(payload)
+
+        # POST /api/web/closed --------------------------------------------
+        # 3A: web-shell (shells.py) закрився → повертаємо Tk-вікно.
+        @flask_app.post("/api/web/closed")
+        def api_web_closed():
+            def work():
+                app = bridge.app
+                app._hidden_by_web = False
+                try:
+                    app.root.deiconify()
+                    app.root.lift()
+                    app.root.focus_force()
+                except Exception as e:
+                    print(f"[WEB] restore Tk failed: {e}")
+                # оверлей — тільки якщо дозволено (не f10/battle)
+                try:
+                    if (app.active_view == "maps"
+                            and not app._hidden_by_f10
+                            and not app._hidden_by_battle
+                            and hasattr(app, "_po_win")
+                            and app._po_win.winfo_exists()):
+                        app._po_win.deiconify()
+                        app._sync_po_pos()
+                        app._po_place_top()
+                except Exception:
+                    pass
+                print("[WEB] Tk restored (web shell closed)")
+                return True
+
+            try:
+                bridge.run_on_main(work)
+            except Exception as e:
+                return jsonify({"error": str(e)}), 503
+            return jsonify({"ok": True})
 
         # /api/icons/<path> ------------------------------------------------
         @flask_app.get("/api/icons/<path:rel>")

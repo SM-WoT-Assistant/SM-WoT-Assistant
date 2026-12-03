@@ -379,11 +379,28 @@ def run_a(verify: bool = False):
     notes: dict[str, str] = {}
     TITLE = "SM WoT Assistant — spike A (pywebview)"
 
+    # 3A (01.12.2026): звичайне вікно Windows — НЕ frameless, НЕ topmost
+    # (користувач: «не стояло зверху всіх вікон… як звичайне вікно Windows»).
     win = webview.create_window(TITLE, URL, width=1120, height=780, x=100, y=80,
-                                frameless=True, resizable=True, on_top=True,
-                                easy_drag=False)  # easy_drag False -> we test our own drag
+                                frameless=False, resizable=True, on_top=False)
     win = cast("webview.Window", win)
     assert win is not None
+
+    # 3A: закриття web-вікна → POST /api/web/closed → bridge повертає Tk.
+    def _notify_closed():
+        try:
+            import urllib.request
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    URL.rstrip("/") + "/api/web/closed",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST"),
+                timeout=2)
+        except Exception:  # noqa: BLE001 — bridge мертвий/спайк-сервер: мовчки
+            pass
+
+    win.events.closed += _notify_closed
 
     loaded = {"v": False}
     win.events.loaded += lambda: loaded.__setitem__("v", True)
@@ -408,10 +425,15 @@ def run_a(verify: bool = False):
                 os._exit(2)
             return
         time.sleep(1.0)                            # past WebView2 async init
-        checks["frameless"] = "PASS" if not has_caption(hwnd) else "FAIL(caption present)"
-        notes["frameless"] = "pywebview frameless=True" + ("" if not has_caption(hwnd) else " — caption still there")
+        # 3A: тепер очікуємо ЗВИЧАЙНЕ вікно — caption Є, topmost НЕМА
+        # (Stage 1 gate закритий; раніше було frameless=True/on_top=True).
+        checks["frameless"] = "PASS" if has_caption(hwnd) else "FAIL(no caption)"
+        notes["frameless"] = "pywebview frameless=False (normal window)" + (
+            "" if has_caption(hwnd) else " — caption missing")
 
-        checks["topmost"] = "PASS" if (set_topmost(hwnd, True) and is_topmost(hwnd)) else "FAIL"
+        checks["topmost"] = "PASS" if not is_topmost(hwnd) else "FAIL(topmost set)"
+        notes["topmost"] = "pywebview on_top=False (normal z-order)" + (
+            "" if not is_topmost(hwnd) else " — still topmost")
         checks["move"] = "PASS" if move_resize(hwnd, 140, 90, 1120, 780, 0) else "FAIL"
         time.sleep(0.3)
         checks["resize"] = "PASS" if move_resize(hwnd, 0, 0, 1160, 800, SWP_NOMOVE) else "FAIL"

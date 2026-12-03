@@ -813,7 +813,7 @@ class UIManager:
             if hasattr(self.app, '_po_win') and self.app._po_win.winfo_exists():
                 self.app._po_win.withdraw()
                 self.app.root.update_idletasks()
-                if not self.app._hidden_by_f10:
+                if not self.app._hidden_by_f10 and not getattr(self.app, '_hidden_by_web', False):
                     self.app._po_win.deiconify()
                     self.app._sync_po_pos()
                     self.app.root.update_idletasks()
