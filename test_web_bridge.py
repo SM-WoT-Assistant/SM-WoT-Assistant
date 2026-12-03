@@ -327,8 +327,14 @@ class _FakeApp:
 
 
 def _sse_next(gen, wanted, timeout=20.0):
-    """Read lines from ONE persistent iter_lines() generator until `wanted`."""
+    """Read SSE frames until the frame with event name `wanted`.
+
+    Формат з 03.12.2026 (фікс Ctrl+Z): 'event: <name>' + 'data: <payload>'.
+    Дані — голий payload (без конверта); ключ 'event' додається з рядка
+    'event:' для сумісності перевірок.
+    """
     got = []
+    ev_name = "message"
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -341,11 +347,17 @@ def _sse_next(gen, wanted, timeout=20.0):
             line = line.decode("utf-8", "replace")
         if not line or line.startswith(":") or line.startswith("retry:"):
             continue
+        if line.startswith("event:"):
+            ev_name = line[6:].strip()
+            continue
         if line.startswith("data:"):
             try:
                 evt = json.loads(line[5:].strip())
             except ValueError:
                 continue
+            if not isinstance(evt, dict):
+                evt = {"data": evt}
+            evt.setdefault("event", ev_name)
             got.append(evt)
             if evt.get("event") == wanted:
                 break
@@ -375,8 +387,9 @@ def section_sse_isolated():
             web_bridge.emit("view", {"name": "maps"})
             view = next((e for e in _sse_next(gen, "view")
                          if e.get("event") == "view"), None)
+            # data — голий payload (03.12.2026): {"name": "maps"}
             check("sse: emit->deliver",
-                  bool(view) and view.get("data", {}).get("name") == "maps",
+                  bool(view) and view.get("name") == "maps",
                   json.dumps(view))
         r2 = requests.get(f"{SSE_URL}/api/state", timeout=10)
         body = json_of(r2)

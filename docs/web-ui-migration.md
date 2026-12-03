@@ -320,6 +320,36 @@ pointer-події через paint.js → створення на сервер�
   deep-identical. Гейти — тільки послідовно (паралельний прогін дає хибний
   FAIL через конфлікт мутексу).
 
+**Живий тест 01–03.12.2026 → фікси (SSE/Ctrl+Z, drag-прев'ю, виділення):**
+- **Ctrl+Z — корінь у SSE-протоколі:** серверний undo працював (доведено
+  77→76), але браузер не оновлювався: `broadcast()` віддавав кадр
+  `data: {"event": ...}` **без рядка `event:`** → EventSource доставляє його
+  як тип `message`, тому `addEventListener("paint"/"view"/"battle_*")` не
+  спрацьовував НІКОЛИ (та сама хвороба вбивала view/battle події та
+  «bridge: connected»). Фікс — стандартний SSE-кадр `event: <name>` +
+  `data: <голий payload>` (`web_bridge.broadcast` і hello у `/events`);
+  Gate 2 `_sse_next` читає назву події з `event:`-рядка (дані — без конверта).
+- **Drag-прев'ю — корінь «ставиться точка, лінія аж на release»:**
+  `_paint_preview` читав `canvas.coords("temp_line")`, але `temp_item` для
+  marker/arrow/brush — це ТЕГ, під яким `_draw_temp_line` створює БАГАТО
+  пунктирних сегментів; Tk `coords(tag)` повертає лише ПЕРШИЙ елемент теґу.
+  Фікс — прев'ю зі СТАНУ painter: marker/arrow = `start_x/start_y` + остання
+  drag-точка (`Bridge._last_drag_tk`, пишеться в `/api/paint/event` перед
+  диспетчем), brush = вся `_brush_points`. `painter.py` diff=0 (інваріант
+  Stage 4b).
+- **Рух елемента під drag:** drag-відповідь при `move_drag_active` тепер
+  повний payload (а не slim) — елемент слідує за курсором до release.
+- **Маркер виділення** (замість рамки — «щось більш елегантне»): payload несе
+  `sel` {type, coords} виділеного елемента (`_editing_idx` + identity-перевірка
+  проти `collect_visible`); `mapview.js:drawSelection()` малює
+  точки-маніпулятори (біле ядро + бурштинове кільце + м'яке світло) на
+  опорних точках: marker/arrow — обидва кінці, brush — перша й остання
+  точка, text/POI — одна. Escape → `sel=null`.
+- **Верифікація 03.12:** **Gate 4b 74/74** (нові: SSE-wire офлайн, live SSE
+  `event: paint` на undo, повна лінія прев'ю marker+brush, `sel`/Escape),
+  **Gate 2 65/65**, Gate 4a ALL PASS, `test_scheme_coords` 14/14; D3 sha
+  `map_drawings` без змін.
+
 **Гейт 4 (залишок):** паритет із AS3-рендером мода, ручний тест на ≥5 мапах,
 лічильники схем = baseline.
 

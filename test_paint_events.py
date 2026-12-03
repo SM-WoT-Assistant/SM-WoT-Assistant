@@ -587,6 +587,19 @@ def section_live_http(real_sha_before: str) -> None:
         check("rclick hit-tests the element", rr.get("idx", -1) >= 0,
               str(rr.get("idx")))
 
+        # B3 (03.12.2026): маркер виділення — payload несе "sel" з координатами
+        # виділеного елемента (браузер малює точки-маніпулятори, не рамку)
+        sel_idx = rr.get("idx", -1)
+        re_ = _http("POST", base + "/api/paint/palette",
+                    {"action": "edit_at", "value": sel_idx})
+        sel0 = re_.get("sel")
+        check("selection payload carries sel coords",
+              bool(sel0) and len(sel0.get("coords") or []) >= 4
+              and bool(sel0.get("type")), str(sel0)[:140])
+        se = _http("POST", base + "/api/paint/key", {"code": "Escape"})
+        check("escape clears selection (sel=None)",
+              se.get("sel") is None, str(se.get("sel"))[:120])
+
         # seq dedup: повтор 3 не має створити другий елемент
         rd = _http("POST", base + "/api/paint/event",
                    {"t": "release", "x": 300, "y": 270, "seq": 3})
@@ -597,6 +610,102 @@ def section_live_http(real_sha_before: str) -> None:
         ru = _http("POST", base + "/api/paint/palette", {"action": "undo"})
         nu = len(ru["elements"]["local"]) + len(ru["elements"]["group"])
         check("undo restores count", nu == n0, f"n0={n0} nu={nu}")
+
+        # B1 (03.12.2026): drag-прев'ю — ПОВНА лінія зі СТАНУ painter.
+        # До фіксу coords("temp_line") віддавав лише ПЕРШИЙ dash-сегмент
+        # (у браузері висіла точка старту, лінія з'являлась на release).
+        rt1 = _http("POST", base + "/api/paint/palette",
+                    {"action": "tool", "value": "marker"})
+        check("tool=marker for preview",
+              rt1.get("palette", {}).get("tool") == "marker")
+        _http("POST", base + "/api/paint/event",
+              {"t": "press", "x": 240, "y": 300, "seq": 10})
+        pv_r = _http("POST", base + "/api/paint/event",
+                     {"t": "drag", "x": 440, "y": 300, "seq": 11})
+        pv = (pv_r.get("preview") or {}).get("pts") or []
+        check("drag preview is FULL line (start+drag point)",
+              len(pv) == 4 and abs(pv[2] - 440) <= 4
+              and abs(pv[3] - 300) <= 4, f"preview={pv}")
+        pv_rel = _http("POST", base + "/api/paint/event",
+                       {"t": "release", "x": 440, "y": 300, "seq": 12})
+        npv = (len(pv_rel["elements"]["local"])
+               + len(pv_rel["elements"]["group"]))
+        check("preview-run created element", npv == n0 + 1,
+              f"n0={n0} n={npv}")
+        pu = _http("POST", base + "/api/paint/palette", {"action": "undo"})
+        check("preview-run undone",
+              len(pu["elements"]["local"])
+              + len(pu["elements"]["group"]) == n0)
+
+        # brush: прев'ю = ВСЯ полілінія (а не один сегмент)
+        _http("POST", base + "/api/paint/palette",
+              {"action": "tool", "value": "brush"})
+        _http("POST", base + "/api/paint/event",
+              {"t": "press", "x": 240, "y": 340, "seq": 20})
+        _http("POST", base + "/api/paint/event",
+              {"t": "drag", "x": 300, "y": 340, "seq": 21})
+        b_r = _http("POST", base + "/api/paint/event",
+                    {"t": "drag", "x": 360, "y": 380, "seq": 22})
+        bpv = (b_r.get("preview") or {}).get("pts") or []
+        check("brush preview is a polyline (>= 6 values)",
+              len(bpv) >= 6 and abs(bpv[-2] - 360) <= 4
+              and abs(bpv[-1] - 380) <= 4, f"pts={bpv}")
+        _http("POST", base + "/api/paint/event",
+              {"t": "release", "x": 360, "y": 380, "seq": 23})
+        bu = _http("POST", base + "/api/paint/palette", {"action": "undo"})
+        check("brush preview-run undone",
+              len(bu["elements"]["local"])
+              + len(bu["elements"]["group"]) == n0)
+
+        # SSE end-to-end (фікс Ctrl+Z): server-initiated undo → кадр
+        # 'event: paint' з голим payload (раніше event-рядка не було взагалі,
+        # тож addEventListener("paint") у браузері не спрацьовував).
+        import requests as _rq
+        sse = _rq.get(base + "/events", stream=True, timeout=(5, 20))
+        try:
+            gen = sse.iter_lines()
+            dl = time.time() + 15
+            evn, got_hello = "", False
+            while time.time() < dl and not got_hello:
+                try:
+                    ln = next(gen)
+                except StopIteration:
+                    break
+                if isinstance(ln, bytes):
+                    ln = ln.decode("utf-8", "replace")
+                if ln.startswith("event:") and ln[6:].strip() == "hello":
+                    got_hello = True
+            check("SSE hello received before trigger", got_hello)
+            _http("POST", base + "/api/paint/palette",
+                  {"action": "tool", "value": "marker"})
+            _http("POST", base + "/api/paint/event",
+                  {"t": "press", "x": 260, "y": 320, "seq": 30})
+            _http("POST", base + "/api/paint/event",
+                  {"t": "release", "x": 340, "y": 320, "seq": 31})
+            _http("POST", base + "/api/paint/palette", {"action": "undo"})
+            frame_ev, frame_data = "", None
+            while time.time() < dl:
+                try:
+                    ln = next(gen)
+                except StopIteration:
+                    break
+                if isinstance(ln, bytes):
+                    ln = ln.decode("utf-8", "replace")
+                if not ln:
+                    continue
+                if ln.startswith("event:"):
+                    evn = ln[6:].strip()
+                elif ln.startswith("data:") and evn == "paint":
+                    frame_ev = evn
+                    frame_data = json.loads(ln[5:].strip())
+                    break
+            check("SSE delivers 'event: paint' frame (Ctrl+Z wire)",
+                  frame_ev == "paint", f"ev={frame_ev!r}")
+            check("SSE paint data is bare payload",
+                  isinstance(frame_data, dict) and "elements" in frame_data
+                  and "last_seq" in frame_data, str(frame_data)[:140])
+        finally:
+            sse.close()
 
         # D3: real AppData map_drawings.json untouched
         real = os.path.join(os.environ.get("APPDATA", ""),
@@ -838,6 +947,49 @@ def section_live_js(real_sha_before: str) -> None:
 
 
 # =========================================================================
+# 5. SSE WIRE (offline: broadcast format after the 03.12.2026 Ctrl+Z fix)
+# =========================================================================
+def section_sse_wire() -> None:
+    print("\n== 5. SSE wire format (broadcast) ==")
+    import queue as _q
+
+    import web_bridge
+
+    dummy = SimpleNamespace()
+    dummy.painter = None
+    dummy.current_map_eng = None
+    dummy.active_view = "maps"
+    dummy.mode = "edit"
+    dummy.active_group_id = "public"
+    dummy.selected_battle_mode = SimpleNamespace(get=lambda: "Standard")
+    dummy.safe_execute = lambda fn: fn()
+    dummy.settings = {}
+
+    b = web_bridge.Bridge(dummy, "127.0.0.1", 0)
+    q = _q.Queue()
+    b._subs.add(q)
+    b.broadcast({"event": "paint",
+                 "data": {"elements": {"local": [], "group": []},
+                          "preview": None, "last_seq": 7},
+                 "ts": 0})
+    frame = q.get_nowait() if not q.empty() else ""
+    b._subs.discard(q)
+
+    lines = [ln for ln in frame.splitlines() if ln]
+    ev_line = next((ln for ln in lines if ln.startswith("event:")), "")
+    data_line = next((ln for ln in lines if ln.startswith("data:")), "")
+    check("SSE frame has 'event: paint' line",
+          ev_line == "event: paint", frame[:80])
+    try:
+        d = json.loads(data_line[6:]) if data_line else None
+    except ValueError:
+        d = None
+    check("SSE data is the BARE payload (no envelope)",
+          isinstance(d, dict) and d.get("last_seq") == 7
+          and "elements" in d and "event" not in d, str(d)[:120])
+
+
+# =========================================================================
 def main() -> int:
     real = os.path.join(os.environ.get("APPDATA", ""),
                         "SM WoT Assistant", "map_drawings.json")
@@ -847,6 +999,7 @@ def main() -> int:
 
     section_static()
     section_parity()
+    section_sse_wire()
     section_live_http(real_sha_before)
     section_live_js(real_sha_before)
 

@@ -534,6 +534,39 @@ var MapView = (function () {
         .catch(function () { return null; });
     }
 
+    /* маркер виділеного елемента (03.12.2026): НЕ рамка навколо об'єкта, а
+       точки-маніпулятори на його опорних точках — біле ядро + бурштинове
+       кільце + м'яке світло. marker/arrow — обидва кінці, brush — перша й
+       остання точка, text/POI — одна точка. */
+    function drawSelection(sel, R) {
+      if (!sel || !sel.coords || sel.coords.length < 2) return;
+      var c = sel.coords, pts = [];
+      if (sel.type === "brush") {
+        if (c.length >= 4) {
+          pts = [[c[0], c[1]], [c[c.length - 2], c[c.length - 1]]];
+        }
+      } else if (sel.type === "text") {
+        pts = [[c[0], c[1]]];
+      } else if (c.length >= 4) {
+        pts = [[c[0], c[1]], [c[2], c[3]]];
+      }
+      for (var i = 0; i < pts.length; i++) {
+        var x = R.x + pts[i][0] * R.size;
+        var y = R.y + pts[i][1] * R.size;
+        ctx.beginPath();
+        ctx.arc(x, y, 9, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255,170,0,0.20)";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffaa00";
+        ctx.stroke();
+      }
+    }
+
     function render() {
       var cssW = stage.clientWidth, cssH = stage.clientHeight;
       if (cssW < 10 || cssH < 10) return;
@@ -585,6 +618,8 @@ var MapView = (function () {
         } catch (_) { /* прев'ю не критичне для рендеру */ }
       }
       if (hint) hint.classList.toggle("hide", !!st.img);
+      /* виділення — ПОВЕРХ усього (після прев'ю) */
+      if (st.sel) drawSelection(st.sel, R);
     }
 
     function loadMap(id) {

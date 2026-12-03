@@ -144,6 +144,7 @@ class Bridge:
         self._paint_lock = threading.Lock()
         self._last_seq = -1
         self._last_payload = None
+        self._last_drag_tk = None  # B1: остання drag-точка (Tk px) для preview
         self._flask = self._build_flask()
 
     # ---- lifecycle -------------------------------------------------------
@@ -214,7 +215,18 @@ class Bridge:
 
     # ---- SSE -------------------------------------------------------------
     def broadcast(self, payload):
-        line = "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
+        """SSE-кадр у стандартному форматі: 'event: <name>' + 'data: <дані>'.
+
+        Root cause 03.12.2026: раніше кадр був 'data: {"event":...,"data":...}'
+        БЕЗ рядка 'event:' — EventSource віддає такий кадр як тип 'message',
+        тому addEventListener("paint"/"view"/"battle_*") НІКОЛИ не спрацьовував.
+        Наслідок: Ctrl+Z робив undo на сервері (доведено 77→76), але браузер
+        не отримував стан; так само не працювали view/battle події.
+        Тепер 'data:' несе ГОЛИЙ payload (те, що чекають JS-слухачі)."""
+        name = str(payload.get("event") or "message")
+        data = payload.get("data", payload)
+        line = ("event: " + name + "\n"
+                + "data: " + json.dumps(data, ensure_ascii=False) + "\n\n")
         for q in list(self._subs):
             try:
                 q.put_nowait(line)
@@ -399,25 +411,47 @@ class Bridge:
         _PAINT_FLUSH = _do_flush
 
     def _paint_preview(self):
-        """Drag-прев'ю: coords temp_item (Tk canvas px) → web CSS px (B-1)."""
+        """Drag-прев'ю БЕЗ читання canvas-тегів (фікс 03.12.2026).
+
+        Старий код брав canvas.coords("temp_line"), але для marker/arrow/brush
+        temp_item — це ТЕГ, під яким _draw_temp_line створює БАГАТО пунктирних
+        сегментів; Tk coords(tag) повертає лише ПЕРШИЙ сегмент → у браузері
+        висіла тільки точка старту, повна лінія з'являлась аж на release.
+        Компонуємо зі СТАНУ painter (painter.py = 0 правок):
+          marker/arrow → start_x/start_y + остання drag-точка (_last_drag_tk);
+          brush        → _brush_points (повна полілінія);
+          text         → без прев'ю (як і раніше: одна точка не малюється).
+        """
         app = self.app
         painter = app.painter
         palette = getattr(app, "drawing_palette", None)
         try:
-            ti = getattr(painter, "temp_item", None)
-            if not ti:
+            if not getattr(painter, "temp_item", None):
                 return None
-            pts = [float(v) for v in painter.canvas.coords(ti)]
-            if len(pts) < 4:
+            tool = getattr(painter, "active_tool", None)
+            if tool in ("marker", "arrow"):
+                last = getattr(self, "_last_drag_tk", None)
+                if last is None:
+                    return None
+                pts_tk = [float(painter.start_x), float(painter.start_y),
+                          float(last[0]), float(last[1])]
+            elif tool == "brush":
+                bp = getattr(painter, "_brush_points", None) or []
+                if len(bp) < 2:
+                    return None
+                pts_tk = [float(c) for p in bp for c in p]
+            else:
+                return None
+            if len(pts_tk) < 4:
                 return None
             # B-1: input конвертувався web→Tk, прев'ю повертати у web
             out = []
-            for i in range(0, len(pts), 2):
-                wx, wy = self._tk_to_web(pts[i], pts[i + 1])
+            for i in range(0, len(pts_tk), 2):
+                wx, wy = self._tk_to_web(pts_tk[i], pts_tk[i + 1])
                 out.extend((wx, wy))
             return {
                 "pts": out,
-                "tool": getattr(painter, "active_tool", None),
+                "tool": tool,
                 "color": getattr(palette, "current_color", None)
                 or getattr(painter, "default_color", "#00ff00"),
                 "thickness": int(getattr(painter, "_thickness", 3)),
@@ -470,12 +504,30 @@ class Bridge:
                     }
             except Exception:
                 pass
+        # Маркер виділення (03.12.2026): браузер малює точки-маніпулятори на
+        # опорних точках ВИДІЛЕНОГО елемента (не рамку навколо об'єкта).
+        # Беремо елемент з drawings за _editing_idx і перевіряємо, що він є
+        # у visible-списку (identity) — інакше індекси розійшлися б з фільтром.
+        sel = None
+        try:
+            idx = int(getattr(painter, "_editing_idx", -1))
+            if idx >= 0 and map_id:
+                objs = painter.drawings.get(map_id) or []
+                if idx < len(objs):
+                    el = objs[idx]
+                    coords = el.get("coords") or []
+                    if len(coords) >= 2 and any(v is el for v in local):
+                        sel = {"type": el.get("type"),
+                               "coords": [float(c) for c in coords]}
+        except Exception:
+            sel = None
         return {
             "map_id": map_id,
             "mode": app.selected_battle_mode.get(),
             "elements": {"local": local, "group": group},
             "preview": preview,
             "palette": pal,
+            "sel": sel,
             # клієнт адаптує свій лічильник seq (сторінковий reload / нова
             # вкладка стартує з 0 — без цього всі події падали б у duplicate)
             "last_seq": int(self._last_seq),
@@ -692,6 +744,10 @@ class Bridge:
                     xt, yt = bridge._web_to_tk(x, y)
                     ev = _FakeEvent(x=int(round(xt)), y=int(round(yt)),
                                     state=state)
+                    if t in ("press", "drag"):
+                        # B1 (03.12.2026): preview компонується зі стану
+                        # painter — зберігаємо останню drag-точку в Tk px
+                        bridge._last_drag_tk = (ev.x, ev.y)
                     extra = None
                     if t == "press":
                         p.on_press(ev)
@@ -703,7 +759,12 @@ class Bridge:
                         idx, kind = p._find_object_index_at(xt, yt)
                         extra = {"idx": int(idx), "kind": kind}
                     if t == "drag":
-                        # A3: slim — елементи/palette під drag не змінюються
+                        # B2 (03.12.2026): під час РУХУ елемента (move_drag)
+                        # координати вже змінені — браузер має бачити їх ще до
+                        # release, інакше елемент «стрибає» лише на відпусканні.
+                        if getattr(p, "move_drag_active", False):
+                            return extra, bridge._paint_payload()
+                        # A3: slim — елементи/palette під малюванням не змінюються
                         return extra, {
                             "preview": bridge._paint_preview(),
                             "last_seq": int(bridge._last_seq),
@@ -946,10 +1007,10 @@ class Bridge:
                 try:
                     yield "retry: 2000\n\n"
                     hello = json.dumps({
-                        "event": "hello", "pid": os.getpid(),
+                        "pid": os.getpid(),
                         "ts": round(time.time(), 3),
                     }, ensure_ascii=False)
-                    yield "data: " + hello + "\n\n"
+                    yield "event: hello\ndata: " + hello + "\n\n"
                     while True:
                         try:
                             line = q.get(timeout=15.0)

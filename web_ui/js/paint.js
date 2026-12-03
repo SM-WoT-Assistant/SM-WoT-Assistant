@@ -139,6 +139,9 @@
       st.preview = p.preview || null;
       if (g.render) g.render();
     }
+    /* маркер виділеного елемента (03.12.2026): повні payload'и несуть "sel"
+       (координати виділеного елемента або null); slim-drag — не несе */
+    if (st && p.sel !== undefined) st.sel = p.sel;
     if (p.palette) syncPalette(p.palette);
     if (p.mode) {
       var rr = document.querySelector('input[name="bmode"][value="' + p.mode + '"]');

@@ -2,6 +2,36 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 03.12.2026
+
+- **Web UI Етап 4b — живий тест 3: Ctrl+Z (SSE), drag-прев'ю, маркер виділення.**
+  - **Ctrl+Z (корінь):** серверний undo працював (доведено 77→76), але браузер
+    не оновлювався: `web_bridge.broadcast()` віддавав кадр `data: {"event":...}`
+    **без рядка `event:`** → EventSource доставляв його як тип `message`, тож
+    `addEventListener("paint"/"view"/"battle_*")` не спрацьовував НІКОЛИ (та
+    сама хвороба вбивала view/battle-події та «bridge: connected»). Фікс —
+    стандартний SSE-кадр `event: <name>` + `data: <голий payload>`
+    (`broadcast` + hello у `/events`); Gate 2 `_sse_next` читає назву з
+    `event:`-рядка.
+  - **Drag-прев'ю (корінь «ставиться точка, лінія — аж на release»):**
+    `_paint_preview` читав `canvas.coords("temp_line")`, але для
+    marker/arrow/brush `temp_item` — це ТЕГ багатьох пунктирних сегментів;
+    Tk `coords(tag)` віддає лише ПЕРШИЙ сегмент. Фікс — прев'ю зі СТАНУ
+    painter: marker/arrow = `start_x/start_y` + остання drag-точка
+    (`Bridge._last_drag_tk`), brush = вся `_brush_points`. `painter.py`
+    diff=0 (інваріант Stage 4b).
+  - **Рух елемента під drag:** при `move_drag_active` drag-відповідь тепер
+    повний payload — елемент слідує за курсором ще до release.
+  - **Маркер виділення (замість рамки — «щось більш елегантне»):** payload
+    несе `sel` {type, coords} виділеного елемента (`_editing_idx` +
+    identity-перевірка проти `collect_visible`); `mapview.js:drawSelection()`
+    малює точки-маніпулятори (біле ядро + бурштинове кільце + м'яке світло):
+    marker/arrow — обидва кінці, brush — перша/остання, text — одна точка;
+    Escape → `sel=null`.
+  - **Верифікація:** **Gate 4b 74/74** (+13 нових: SSE-wire офлайн, live SSE
+    `event: paint` на undo, повна лінія прев'ю marker+brush, `sel`/Escape),
+    **Gate 2 65/65**, Gate 4a ALL PASS, coords 14/14; D3 sha без змін.
+
 ## 01.12.2026
 
 - **Web UI живий тест 2: release-lag ~900мс (корінь затримки) + баг idx=0 right-click.**
