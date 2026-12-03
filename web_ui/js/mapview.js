@@ -260,7 +260,10 @@ var MapView = (function () {
       var scEff = sc * objScale;
       var r12 = Math.max(3, Math.trunc(12 * scEff));
       var r4 = Math.max(2, Math.trunc(4 * scEff));
-      var lw = Math.max(1, Math.trunc((obj.thickness != null ? obj.thickness : 3) * scEff));
+      /* товщина ліній — ЛИШЕ від thickness (фікс 04.12.2026): obj.scale
+         масштабує «мальовані елементи» (коло marker, шрифти, POI), але не
+         товщину; даші/наконечники стрілок похідні від lw (#2020) */
+      var lw = Math.max(1, Math.trunc((obj.thickness != null ? obj.thickness : 3) * sc));
       var mtSz = Math.max(6, Math.trunc(9 * scEff));
       var poiBase = Math.max(12, Math.trunc(48 * scEff));
       var ttSz = Math.max(6, Math.trunc(10 * scEff));

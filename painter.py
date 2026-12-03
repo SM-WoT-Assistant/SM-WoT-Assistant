@@ -49,6 +49,7 @@ class MapPainter:
         # списку об'єкт ніхто не мутує, тож `is`-пошук create лишається
         # коректним після послідовності delete→undo→undo.
         self._undo_stack = []
+        self._scale_all_op = None  # undo-op поточної серії select-all size
 
         self._group_schemes = {}  # {drawing_id: {map_id, elements, group_id, updated_at, ...}}
         self._scheme_downloaded_at = {}  # {drawing_id: "2026-06-29 15:30:00"}
@@ -155,22 +156,35 @@ class MapPainter:
             palette._autosave_current_scheme()
 
     def apply_scale_to_all(self, value):
+        """Apply scale to ALL drawings on current map (undo: 'scale_all')."""
         map_id = getattr(self.app, "current_map_eng", None)
         if not map_id or map_id not in self.drawings:
             return
-        changed = 0
-        for obj in self.drawings[map_id]:
+        objs = self.drawings[map_id]
+        entries = []
+        for i, obj in enumerate(objs):
             old = obj.get("scale", 1.0)
             if abs(old - value) > 0.01:
-                obj["scale"] = value
-                changed += 1
-        if changed:
-            self.save_drawings()
-            # Scale must reach saved_schemes (the mod reads the scheme at
-            # battle start, not the canvas) - otherwise the minimap keeps
-            # the old size (user report 03.10.2026).
-            self._autosave_active_scheme()
-            self.redraw()
+                entries.append((i, old))
+        if not entries:
+            return
+        # Undo (04.12.2026): Ctrl+Z для сайзу раніше НЕ працював (scale
+        # мутувався без запису в історію). ОДИН запис на серію — слайдер
+        # тягнеться безперервно, поки верхівка стека наш же op — не дублюємо.
+        top = self._undo_stack[-1] if self._undo_stack else None
+        if not (top is not None and top[0] == "scale_all"
+                and top[1] == map_id and self._scale_all_op is top):
+            op = ("scale_all", map_id, entries)
+            self._undo_stack.append(op)
+            self._scale_all_op = op
+        for i, _old in entries:
+            objs[i]["scale"] = value
+        self.save_drawings()
+        # Scale must reach saved_schemes (the mod reads the scheme at
+        # battle start, not the canvas) - otherwise the minimap keeps
+        # the old size (user report 03.10.2026).
+        self._autosave_active_scheme()
+        self.redraw()
 
     def toggle_select_all(self):
         self._select_all = not self._select_all
@@ -598,6 +612,14 @@ class MapPainter:
                     obj = objs[idx]
                     for key, val in snapshot.items():
                         obj[key] = copy.deepcopy(val)
+            elif kind == "scale_all":
+                # Булк-зміна сайзу (select-all слайдер): відкочуємо scale
+                # кожного учасника (04.12.2026).
+                _, map_id, entries = op
+                objs = self.drawings.get(map_id, [])
+                for s_idx, s_old in entries:
+                    if 0 <= s_idx < len(objs):
+                        objs[s_idx]["scale"] = s_old
             elif kind == "delete":
                 _, map_id, idx, obj = op
                 objs = self.drawings.setdefault(map_id, [])
@@ -1595,7 +1617,11 @@ class MapPainter:
             sc_eff = sc * obj_sc
             r12 = max(3, int(12 * sc_eff))
             r4 = max(2, int(4 * sc_eff))
-            lw = max(1, int(obj.get("thickness", 3) * sc_eff))
+            # Товщина ліній залежить ЛИШЕ від thickness (фікс 04.12.2026):
+            # сайз (obj.scale) масштабує «мальовані елементи» — коло marker,
+            # шрифти, POI-значки — але НЕ товщину ліній. Даші та наконечники
+            # стрілок похідні від lw (#2020) — теж чисто від товщини.
+            lw = max(1, int(obj.get("thickness", 3) * sc))
             mt_sz = max(6, int(9 * sc_eff))
             poi_base = max(12, int(48 * sc_eff))
             tt_sz = max(6, int(10 * sc_eff))

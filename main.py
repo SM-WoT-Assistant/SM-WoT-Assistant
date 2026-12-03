@@ -152,6 +152,15 @@ class WotAssistantHQ:
         
         self.data_mgr = data_manager.DataManager()
         self.settings = self.data_mgr.load_json(config.SETTINGS_FILE)
+        # Дефолтний розмір елементів 1.3 (04.12.2026): одноразово підняти
+        # старий дефолт 1.0; свідомо вибрані інші значення не чіпаємо.
+        if not self.settings.get("_size_default_13"):
+            try:
+                if abs(float(self.settings.get("draw_size", 1.0)) - 1.0) < 1e-6:
+                    self.settings["draw_size"] = 1.3
+            except (TypeError, ValueError):
+                pass
+            self.settings["_size_default_13"] = True
         self._dot_anim_active = False
         self.map_mgr = map_manager.MapManager(self)
         self.map_mgr.auto_detect_wot_path()

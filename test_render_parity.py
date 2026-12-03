@@ -299,6 +299,43 @@ def main() -> int:
                 ok = False
         print(f"[unit] arrowShape lw1..12: {'PASS' if shape_ok else 'FAIL'}")
 
+        # ---------- units: scale != thickness (04.12.2026) ----------
+        # obj.scale масштабує «мальовані елементи» (коло marker, шрифти,
+        # POI), але НЕ товщину ліній: lw = thickness*sc (без scale).
+        scale_els = [
+            {"type": "arrow", "coords": [0.1, 0.1, 0.9, 0.9],
+             "color": "#ff0000", "thickness": 4, "scale": 1.3,
+             "modes": ["Standard"], "classes": [], "text": "", "poi": [],
+             "arrow_start": False, "arrow_end": False, "norm": "img"},
+            {"type": "marker", "coords": [0.2, 0.2, 0.6, 0.6],
+             "color": "#00ff00", "thickness": 4, "scale": 1.3,
+             "modes": ["Standard"], "classes": [], "text": "", "poi": [],
+             "norm": "img"},
+        ]
+        py_sz = py_display(scale_els, 800, 800)
+        js_sz = drv.execute_script(
+            "return MapView.buildDisplayList(arguments[0], 800, 800);",
+            scale_els)
+        f_sz = compare_prims(py_sz, js_sz, "scale13")
+        line_w = [p.get("w") for p in py_sz
+                  if p.get("t") in ("line", "seg")]
+        oval_r = [p.get("r") for p in py_sz if p.get("t") == "oval"]
+        # 800x800 → sc=1.0; lw = 4*1.0 = 4 (НЕ 4*1.3=5.2 → 5) для ВСІХ ліній
+        lw_ok = bool(line_w) and all(w == 4 for w in line_w)
+        # коло marker масштабується сайзом: r12 = int(12*1.3) = 15
+        r_ok = bool(oval_r) and max(oval_r) == 15
+        if f_sz:
+            print(f"FAIL: scale13 parity: {f_sz[:3]}")
+            ok = False
+        if not lw_ok:
+            print(f"FAIL: line widths depend on scale: {line_w[:8]}")
+            ok = False
+        if not r_ok:
+            print(f"FAIL: marker radius not scaled by size: {oval_r}")
+            ok = False
+        print("[unit] scale!=thickness (lw=thickness, icons scaled): "
+              + ("PASS" if f_sz == [] and lw_ok and r_ok else "FAIL"))
+
         # ---------- display-list parity at 3 sizes ----------
         for cw, ch in SIZES:
             py_prims = py_display(els, cw, ch)

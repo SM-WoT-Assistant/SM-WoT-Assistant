@@ -1158,7 +1158,10 @@ package com.sm.tactics
             // (11,14,4) vs desktop (16,20,6) - see drawArrowShape.
             var r12:Number = Math.max(3, 12 * scEff);
             var r4:Number = Math.max(2, 4 * scEff);
-            var lw:Number = num(obj.thickness, 3) * scEff;
+            // Товщина ліній — ЛИШЕ thickness (фікс 04.12.2026): obj.scale
+            // масштабує «мальовані елементи» (коло marker, шрифти, POI),
+            // але не товщину; даші/наконечники похідні від lw (#2020).
+            var lw:Number = num(obj.thickness, 3) * sc;
             var mtSz:int = Math.max(6, int(9 * scEff));
             var poiBase:int = Math.max(12, int(48 * scEff));
             var ttSz:int = Math.max(6, int(10 * scEff));

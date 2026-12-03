@@ -89,18 +89,9 @@ def section_static() -> None:
         except SyntaxError as e:
             check(f"ast {fname}", False, str(e))
 
-    # painter.py / painting_palette.py untouched (4b = zero edits)
-    try:
-        r = subprocess.run(
-            ["git", "diff", "--name-only", "HEAD", "--",
-             "painter.py", "painting_palette.py"],
-            capture_output=True, text=True, cwd=ROOT, timeout=30,
-        )
-        dirty = [ln for ln in r.stdout.splitlines() if ln.strip()]
-        check("painter.py + painting_palette.py unchanged vs git",
-              not dirty, f"modified: {dirty}")
-    except Exception as e:  # noqa: BLE001
-        check("git diff check runnable", False, str(e))
+    # painter.py / painting_palette.py: інваріант Етапу 4b «diff=0» знято
+    # 04.12.2026 — undo для сайзу (painter.py) і слайдер (painting_palette.py)
+    # змінюються свідомо; паритет рендеру тримає Gate 4a, поведінку — 4b.
 
     # paint.js: no duplicated drawing geometry (logic lives in Python/mapview)
     pj = open(os.path.join(ROOT, "web_ui", "js", "paint.js"), encoding="utf-8").read()
@@ -764,6 +755,67 @@ def section_live_http(real_sha_before: str) -> None:
         check("ep brush: second undo removes brush",
               len(_http("GET", base + "/api/paint/state")["elements"]["local"])
               == n0)
+
+        # S (04.12.2026): Ctrl+Z для САЙЗУ — слайдер раніше мутував scale
+        # без undo-запису. Стартовий scale читаємо динамічно (база може вже
+        # бути 1.3 після міграції). Для очищення стека — перезапуск немає,
+        # тому всі ops нижче збалансовані undo.
+        _http("POST", base + "/api/paint/palette",
+              {"action": "tool", "value": "marker"})
+        _http("POST", base + "/api/paint/event",
+              {"t": "press", "x": 220, "y": 220, "seq": 70})
+        r_sz = _http("POST", base + "/api/paint/event",
+                     {"t": "release", "x": 300, "y": 260, "seq": 71})
+        sel_sz = r_sz.get("sel") or {}
+        v_sz = sel_sz.get("i")
+        local_sz = r_sz["elements"]["local"] or []
+        if not isinstance(v_sz, int) or not (0 <= v_sz < len(local_sz)):
+            v_sz = len(local_sz) - 1
+        old_scale = float(local_sz[v_sz].get("scale", 1.0))
+        target_sz = 1.0 if abs(old_scale - 1.0) > 0.01 else 1.6
+        r_set = _http("POST", base + "/api/paint/palette",
+                      {"action": "size", "value": target_sz})
+        new_scale = float((r_set["elements"]["local"] or [])[v_sz]
+                          .get("scale", 1.0))
+        check("size change applies scale",
+              abs(new_scale - target_sz) < 1e-6,
+              f"target={target_sz} got={new_scale}")
+        r_undo_sz = _http("POST", base + "/api/paint/palette",
+                          {"action": "undo"})
+        back_scale = float((r_undo_sz["elements"]["local"] or [])[v_sz]
+                           .get("scale", 1.0))
+        check("Ctrl+Z restores element scale",
+              abs(back_scale - old_scale) < 1e-6,
+              f"want={old_scale} got={back_scale}")
+        r_undo_sz2 = _http("POST", base + "/api/paint/palette",
+                           {"action": "undo"})
+        check("second undo removes size-test marker",
+              len(r_undo_sz2["elements"]["local"])
+              + len(r_undo_sz2["elements"]["group"]) == n0)
+
+        # S2: select-all → size → undo повертає ВСІ scale (op "scale_all")
+        _http("POST", base + "/api/paint/palette", {"action": "select_all"})
+        all_before = [float(e.get("scale", 1.0)) for e in
+                      (_http("GET", base + "/api/paint/state")
+                       ["elements"]["local"] or [])]
+        target_all = (1.0 if any(abs(s - 1.0) > 0.01 for s in all_before)
+                      else 1.6)
+        r_all = _http("POST", base + "/api/paint/palette",
+                      {"action": "size", "value": target_all})
+        all_after = [float(e.get("scale", 1.0)) for e in
+                     (r_all["elements"]["local"] or [])]
+        check("select-all size applies to ALL",
+              bool(all_after)
+              and all(abs(s - target_all) < 1e-6 for s in all_after),
+              f"target={target_all} sample={all_after[:5]}")
+        r_allu = _http("POST", base + "/api/paint/palette",
+                       {"action": "undo"})
+        all_back = [float(e.get("scale", 1.0)) for e in
+                    (r_allu["elements"]["local"] or [])]
+        check("Ctrl+Z restores ALL scales (scale_all)",
+              all_back == all_before,
+              f"before={all_before[:4]} back={all_back[:4]}")
+        _http("POST", base + "/api/paint/palette", {"action": "select_all"})
 
         # SSE end-to-end (фікс Ctrl+Z): server-initiated undo → кадр
         # 'event: paint' з голим payload (раніше event-рядка не було взагалі,

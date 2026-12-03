@@ -4,6 +4,31 @@
 
 ## 04.12.2026
 
+- **Розмір елементів: Ctrl+Z, дефолт 1.3, товщина ліній незалежна від сайзу.**
+  - **Ctrl+Z для сайзу (корінь):** `painting_palette._on_size_change` мутував
+    `scale` (слайдер) і `painter.apply_scale_to_all` (select-all) БЕЗ запису
+    в undo-стек — Ctrl+↑/↓ мав запис, тому клавіші працювали, слайдер — ні.
+    Фікс: `("update", …, {"scale": старий})` з коалесингом «один запис на
+    протягування» (перевірка верхівки стека); select-all — новий op
+    `("scale_all", map_id, [(idx, старий)…])` + гілка в `ctrl_z_undo`.
+  - **Сайз ≠ товщина:** у трьох рендерерах (`painter._render_elements`,
+    `mapview.js:buildDisplayList`, AS3 `SmTacticsOverlay.drawElement`)
+    `lw = thickness × sc` (без `obj.scale`). Сайз масштабує «мальовані
+    елементи» (коло marker, шрифти підписів, POI-значки), товщина ліній —
+    лише `thickness`; даші й наконечники стрілок похідні від `lw` (#2020).
+  - **Дефолтний розмір 1.3:** fallback у палітрі + одноразова міграція
+    `_size_default_13` у `main.py` (старий дефолт 1.0 → 1.3 через
+    `app.save_settings`; свідомо вибрані інші значення не чіпаються).
+  - **Дані:** усі елементи на всіх схемах → `scale=1.3` (2804 у
+    `map_drawings.json` + `saved_schemes.json`, 2803 у `base_schemes.json`)
+    + push 43 base-схем у RTDB (`publish_base_scheme`, admin token) —
+    бекапи `*.bak_pre_scale13`, RTDB-дамп у AppData; скрипт
+    `migrate_icons_scale_13.py` (one-shot, заархівовано в `_archive/scripts/`).
+  - **Верифікація:** Gate 4b **96/96** (+4: size-undo одного елемента і
+    select-all), Gate 4a (+синтетика `scale=1.3`: py≡js, `lw=4` без
+    множення на сайз, коло marker r=15), Gate 2 65/65, coords 14/14;
+    D3 sha без змін.
+
 - **Web UI Етап 4b — ітерація 2 (живий тест 3): select-all, крапки під елементами, перетягування точки.**
   - **«Виділити все» (корінь «не працює»):** серверний стан перемикався і
     товщина/розмір/видалення по всіх елементах працювали, але у вебі був

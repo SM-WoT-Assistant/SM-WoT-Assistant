@@ -55,7 +55,7 @@ class DrawingPalette(tk.Toplevel):
         }
         self._thickness_var = tk.IntVar(value=int(self.app.settings.get("draw_thickness", 3)))
         self._thickness_var.trace_add("write", self._on_thickness_change)
-        self._size_var = tk.DoubleVar(value=float(self.app.settings.get("draw_size", 1.0)))
+        self._size_var = tk.DoubleVar(value=float(self.app.settings.get("draw_size", 1.3)))
         self._size_var.trace_add("write", self._on_size_change)
 
         self.text_var = tk.StringVar(value="")
@@ -848,6 +848,20 @@ class DrawingPalette(tk.Toplevel):
             self._auto_save_if_matches_existing()
             self._autosave_current_scheme()
         elif self._edit_obj and self.app.current_map_eng:
+            # Ctrl+Z для сайзу (04.12.2026): раніше слайдер мутував scale без
+            # undo-запису — Ctrl+Z «не працював». Один запис на серію
+            # протягування: поки верхівка стека наш же op для ЦЬОГО об'єкта —
+            # не дублюємо; новий об'єкт/інша дія → новий запис.
+            idx = int(getattr(self.painter, "_editing_idx", -1))
+            if idx >= 0:
+                cached = getattr(self, "_size_undo_cache", None)
+                top = (self.painter._undo_stack[-1]
+                       if self.painter._undo_stack else None)
+                if not (cached and cached[0] is top and cached[1] == idx):
+                    op = ("update", self.app.current_map_eng, idx,
+                          {"scale": float(self._edit_obj.get("scale", 1.0))})
+                    self.painter._undo_stack.append(op)
+                    self._size_undo_cache = (op, idx)
             self._edit_obj["scale"] = self._size_var.get()
             self.painter.save_drawings()
             self.painter.redraw()
