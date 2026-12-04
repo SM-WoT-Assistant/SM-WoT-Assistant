@@ -542,7 +542,7 @@ var MapView = (function () {
        користувач просив «під елементи, без кольорів»). marker/arrow —
        обидва кінці, brush — перша й остання, text/POI — одна точка.
        Повертає екранні позиції крапок для хіт-тесту (st.handles). */
-    function drawSelection(sel, R) {
+    function drawSelection(sel, R, idxHint) {
       if (!sel || !sel.coords || sel.coords.length < 2) return [];
       var c = sel.coords, pts = [];
       if (sel.type === "brush") {
@@ -554,13 +554,16 @@ var MapView = (function () {
       } else if (c.length >= 4) {
         pts = [[c[0], c[1]], [c[2], c[3]]];
       }
-      /* Розмір крапок (04.12.2026): лінії — фіксовані (тонкі, крапки видно);
-         text з POI-іконками — ореол під розмір іконки (гліф ~poiBase px
-         повністю закривав 9px ореол) + світліша обводка по краю ореолу. */
-      var haloR = 6.3, coreR = 4.5, edge = false;
+      /* Розмір крапок (04.12.2026): лінії — фіксовані 5px (тонкі, крапки
+         видно); text з POI-іконками — кільце на 5px більше за гліф
+         (гліф закриває менший ореол) + світліша обводка краю.
+         idxHint — для select-all (елемент передається напряму). */
+      var haloR = 5, coreR = 4.5, edge = false;
       if (sel.type === "text") {
-        var el = (st && st.els && typeof sel.i === "number")
-          ? st.els[sel.i] : null;
+        var el = (st && st.els)
+          ? (typeof sel.i === "number" ? st.els[sel.i]
+             : (typeof idxHint === "number" ? st.els[idxHint] : null))
+          : null;
         var poi = el && el.poi ? el.poi : [];
         if (typeof poi === "string") {
           poi = poi.indexOf("xvm_") === 0 ? [1] : [];
@@ -569,7 +572,7 @@ var MapView = (function () {
           var objScale = el.scale;
           var scR = (R.size || 0) / 800.0;
           var poiBase = Math.max(12, Math.trunc(48 * scR * objScale));
-          haloR = Math.max(6.3, (poiBase / 2 + 5) * 0.7);
+          haloR = Math.max(5, poiBase / 2 + 5);
           edge = true;
         }
       }
@@ -633,7 +636,7 @@ var MapView = (function () {
         }
       } else if (st.selAll && st.els && st.els.length) {
         for (var si = 0; si < st.els.length; si++) {
-          drawSelection(st.els[si], R);
+          drawSelection(st.els[si], R, si);
         }
       }
       if (st.els && st.els.length) {
