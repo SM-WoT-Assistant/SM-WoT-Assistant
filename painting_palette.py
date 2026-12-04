@@ -835,8 +835,26 @@ class DrawingPalette(tk.Toplevel):
         self.painter._thickness = self._thickness_var.get()
         if self.painter.select_all_active():
             self.painter.apply_thickness_to_all(self._thickness_var.get())
-        elif self._edit_obj:
-            self._on_any_change()
+        elif self._edit_obj and self.app.current_map_eng:
+            objs = self.painter.drawings.get(self.app.current_map_eng) or []
+            idx = int(getattr(self.painter, "_editing_idx", -1))
+            if not (0 <= idx < len(objs) and objs[idx] is self._edit_obj):
+                # ghost/розсинхрон індексів (фікс 04.12.2026): не пишемо в
+                # неіснуючий об'єкт і не плодимо биті undo-записи.
+                self.exit_edit_mode()
+            else:
+                # Ctrl+Z для товщини (04.12.2026): раніше зміна не потрапляла
+                # в історію → undo знімав ПОПЕРЕДНЮ дію (могла зникнути лінія).
+                # Один запис на серію протягування (як у сайзу).
+                cached = getattr(self, "_thick_undo_cache", None)
+                top = (self.painter._undo_stack[-1]
+                       if self.painter._undo_stack else None)
+                if not (cached and cached[0] is top and cached[1] == idx):
+                    op = ("update", self.app.current_map_eng, idx,
+                          {"thickness": int(self._edit_obj.get("thickness", 3))})
+                    self.painter._undo_stack.append(op)
+                    self._thick_undo_cache = (op, idx)
+                self._on_any_change()
         self.app.settings["draw_thickness"] = self._thickness_var.get()
         self._save_draw_prefs()
 
@@ -849,11 +867,13 @@ class DrawingPalette(tk.Toplevel):
             self._autosave_current_scheme()
         elif self._edit_obj and self.app.current_map_eng:
             # Ctrl+Z для сайзу (04.12.2026): раніше слайдер мутував scale без
-            # undo-запису — Ctrl+Z «не працював». Один запис на серію
-            # протягування: поки верхівка стека наш же op для ЦЬОГО об'єкта —
-            # не дублюємо; новий об'єкт/інша дія → новий запис.
+            # undo-запису. Один запис на серію протягування (як у товщини);
+            # індекс валідний лише за identity з _edit_obj (ghost-guard).
+            objs = self.painter.drawings.get(self.app.current_map_eng) or []
             idx = int(getattr(self.painter, "_editing_idx", -1))
-            if idx >= 0:
+            if not (0 <= idx < len(objs) and objs[idx] is self._edit_obj):
+                self.exit_edit_mode()
+            else:
                 cached = getattr(self, "_size_undo_cache", None)
                 top = (self.painter._undo_stack[-1]
                        if self.painter._undo_stack else None)
@@ -862,11 +882,11 @@ class DrawingPalette(tk.Toplevel):
                           {"scale": float(self._edit_obj.get("scale", 1.0))})
                     self.painter._undo_stack.append(op)
                     self._size_undo_cache = (op, idx)
-            self._edit_obj["scale"] = self._size_var.get()
-            self.painter.save_drawings()
-            self.painter.redraw()
-            self._auto_save_if_matches_existing()
-            self._autosave_current_scheme()
+                self._edit_obj["scale"] = self._size_var.get()
+                self.painter.save_drawings()
+                self.painter.redraw()
+                self._auto_save_if_matches_existing()
+                self._autosave_current_scheme()
         self.app.settings["draw_size"] = self._size_var.get()
         self._save_draw_prefs()
 

@@ -50,6 +50,7 @@ class MapPainter:
         # коректним після послідовності delete→undo→undo.
         self._undo_stack = []
         self._scale_all_op = None  # undo-op поточної серії select-all size
+        self._thick_all_op = None  # undo-op поточної серії select-all thickness
 
         self._group_schemes = {}  # {drawing_id: {map_id, elements, group_id, updated_at, ...}}
         self._scheme_downloaded_at = {}  # {drawing_id: "2026-06-29 15:30:00"}
@@ -79,20 +80,34 @@ class MapPainter:
         self.app.root.bind("<FocusOut>", self._on_focus_out, add="+")
 
     def apply_thickness_to_all(self, value):
-        """Apply thickness to ALL existing drawings on current map."""
+        """Apply thickness to ALL marker/arrow/brush on current map.
+
+        Undo (04.12.2026): раніше зміна товщини не потрапляла в історію —
+        Ctrl+Z знімав ПОПЕРЕДНЮ дію (могла зникнути намальована лінія).
+        Один запис "thickness_all" на серію (слайдер тягнеться безперервно).
+        """
         map_id = getattr(self.app, "current_map_eng", None)
         if not map_id or map_id not in self.drawings:
             return
-        changed = 0
-        for obj in self.drawings[map_id]:
+        objs = self.drawings[map_id]
+        entries = []
+        for i, obj in enumerate(objs):
             if obj.get("type") in ("marker", "arrow", "brush"):
                 old = obj.get("thickness", 3)
                 if old != value:
-                    obj["thickness"] = value
-                    changed += 1
-        if changed:
-            self.save_drawings()
-            self.redraw()
+                    entries.append((i, old))
+        if not entries:
+            return
+        top = self._undo_stack[-1] if self._undo_stack else None
+        if not (top is not None and top[0] == "thickness_all"
+                and top[1] == map_id and self._thick_all_op is top):
+            op = ("thickness_all", map_id, entries)
+            self._undo_stack.append(op)
+            self._thick_all_op = op
+        for i, _old in entries:
+            objs[i]["thickness"] = value
+        self.save_drawings()
+        self.redraw()
 
     def _coords_match(self, c1, c2):
         if len(c1) != len(c2):
@@ -565,6 +580,10 @@ class MapPainter:
         palette = getattr(self.app, 'drawing_palette', None)
         if palette:
             palette.exit_edit_mode()
+        # exit_edit_mode рано виходить при _edit_obj=None і тоді НЕ чистить
+        # індекс → після undo sel у вебі лишався на «сусідньому» елементі
+        # (крапки виділення не зникали, фікс 04.12.2026). Чистимо завжди.
+        self._editing_idx = -1
         if not self._undo_stack:
             return
         op = self._undo_stack.pop()
@@ -620,6 +639,13 @@ class MapPainter:
                 for s_idx, s_old in entries:
                     if 0 <= s_idx < len(objs):
                         objs[s_idx]["scale"] = s_old
+            elif kind == "thickness_all":
+                # Булк-зміна товщини (select-all слайдер, 04.12.2026).
+                _, map_id, entries = op
+                objs = self.drawings.get(map_id, [])
+                for t_idx, t_old in entries:
+                    if 0 <= t_idx < len(objs):
+                        objs[t_idx]["thickness"] = t_old
             elif kind == "delete":
                 _, map_id, idx, obj = op
                 objs = self.drawings.setdefault(map_id, [])

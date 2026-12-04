@@ -618,10 +618,19 @@ def section_live_http(real_sha_before: str) -> None:
         check("select-all toggles off",
               sa2.get("palette", {}).get("select_all") is False)
 
-        # undo → exact restore
-        ru = _http("POST", base + "/api/paint/palette", {"action": "undo"})
-        nu = len(ru["elements"]["local"]) + len(ru["elements"]["group"])
-        check("undo restores count", nu == n0, f"n0={n0} nu={nu}")
+        # undo після thickness=9: 04.12.2026 товщина ПИШЕТЬСЯ в історію
+        # ("thickness_all"), а thickness round-trip вище (при виділеному
+        # елементі) пише ще й "update". Гортаємо до n0 — єдиний op, що змінює
+        # count, це "create"; максимум 6 спроб.
+        n_after = len(sa2["elements"]["local"]) + len(sa2["elements"]["group"])
+        for _ in range(6):
+            if n_after == n0:
+                break
+            ru_x = _http("POST", base + "/api/paint/palette", {"action": "undo"})
+            n_after = (len(ru_x["elements"]["local"])
+                       + len(ru_x["elements"]["group"]))
+        check("undo restores count", n_after == n0,
+              f"n0={n0} n={n_after}")
 
         # B1 (03.12.2026): drag-прев'ю — ПОВНА лінія зі СТАНУ painter.
         # До фіксу coords("temp_line") віддавав лише ПЕРШИЙ dash-сегмент
@@ -815,7 +824,92 @@ def section_live_http(real_sha_before: str) -> None:
         check("Ctrl+Z restores ALL scales (scale_all)",
               all_back == all_before,
               f"before={all_before[:4]} back={all_back[:4]}")
+        # toggle ALL сам застосовує поточну товщину (op "thickness_all") —
+        # знімаємо і його, щоб стек лишився збалансованим (на порожньому
+        # стеку undo — безпечний no-op)
+        _http("POST", base + "/api/paint/palette", {"action": "undo"})
         _http("POST", base + "/api/paint/palette", {"action": "select_all"})
+
+        # T (04.12.2026): Ctrl+Z для ТОВЩИНИ — раніше op не створювався,
+        # тому undo знімав попередню дію (могла зникнути намальована лінія).
+        # Інструмент marker лишається активним з блоку S (повторний клік
+        # по ньому ВИМКНУВ би його — toggle, #2011).
+        _http("POST", base + "/api/paint/event",
+              {"t": "press", "x": 220, "y": 240, "seq": 80})
+        r_th = _http("POST", base + "/api/paint/event",
+                     {"t": "release", "x": 300, "y": 280, "seq": 81})
+        sel_th = r_th.get("sel") or {}
+        v_th = sel_th.get("i")
+        local_th = r_th["elements"]["local"] or []
+        if not isinstance(v_th, int) or not (0 <= v_th < len(local_th)):
+            v_th = len(local_th) - 1
+        old_th = int(local_th[v_th].get("thickness", 3))
+        target_th = 7 if old_th != 7 else 9
+        r_thset = _http("POST", base + "/api/paint/palette",
+                        {"action": "thickness", "value": target_th})
+        new_th = int((r_thset["elements"]["local"] or [])[v_th]
+                     .get("thickness", 3))
+        check("thickness change applies", new_th == target_th,
+              f"{old_th}->{new_th}")
+        r_thu = _http("POST", base + "/api/paint/palette", {"action": "undo"})
+        back_th = int((r_thu["elements"]["local"] or [])[v_th]
+                      .get("thickness", 3))
+        check("Ctrl+Z restores thickness", back_th == old_th,
+              f"want={old_th} got={back_th}")
+        r_thu2 = _http("POST", base + "/api/paint/palette",
+                       {"action": "undo"})
+        check("second undo removes thickness-test marker",
+              len(r_thu2["elements"]["local"])
+              + len(r_thu2["elements"]["group"]) == n0)
+
+        # T2: select-all thickness + undo (toggle+слайдер = один op)
+        pre_all = [int(e.get("thickness", 3)) for e in
+                   (_http("GET", base + "/api/paint/state")
+                    ["elements"]["local"] or [])]
+        cur_sl = int((_http("GET", base + "/api/paint/state")
+                      .get("palette", {}) or {}).get("thickness", 3))
+        target_all_th = 9 if cur_sl != 9 else 6
+        _http("POST", base + "/api/paint/palette", {"action": "select_all"})
+        r_tall = _http("POST", base + "/api/paint/palette",
+                       {"action": "thickness", "value": target_all_th})
+        th_lines = [int(e.get("thickness", 3)) for e in
+                    (r_tall["elements"]["local"] or [])
+                    if e.get("type") in ("marker", "arrow", "brush")]
+        check("select-all thickness applies to ALL lines",
+              bool(th_lines) and all(t == target_all_th for t in th_lines),
+              f"target={target_all_th} sample={th_lines[:5]}")
+        r_allthu = _http("POST", base + "/api/paint/palette",
+                         {"action": "undo"})
+        post_all = [int(e.get("thickness", 3)) for e in
+                    (r_allthu["elements"]["local"] or [])]
+        check("Ctrl+Z restores ALL thicknesses",
+              post_all == pre_all,
+              f"before={pre_all[:4]} back={post_all[:4]}")
+        _http("POST", base + "/api/paint/palette", {"action": "select_all"})
+
+        # D (04.12.2026): видалення знімає виділення (крапки не лишаються)
+        _http("POST", base + "/api/paint/event",
+              {"t": "press", "x": 230, "y": 300, "seq": 90})
+        r_dm = _http("POST", base + "/api/paint/event",
+                     {"t": "release", "x": 310, "y": 340, "seq": 91})
+        check("delete-test marker selected",
+              bool((r_dm.get("sel") or {}).get("type")),
+              str(r_dm.get("sel"))[:100])
+        r_del = _http("POST", base + "/api/paint/palette",
+                      {"action": "delete"})
+        check("delete clears selection (sel=None)",
+              r_del.get("sel") is None, str(r_del.get("sel"))[:100])
+        check("delete removed the element",
+              len(r_del["elements"]["local"])
+              + len(r_del["elements"]["group"]) == n0)
+        r_delu = _http("POST", base + "/api/paint/palette",
+                       {"action": "undo"})
+        check("undo of delete clears selection",
+              r_delu.get("sel") is None, str(r_delu.get("sel"))[:100])
+        check("undo of delete restores the element",
+              len(r_delu["elements"]["local"])
+              + len(r_delu["elements"]["group"]) == n0 + 1)
+        _http("POST", base + "/api/paint/palette", {"action": "undo"})
 
         # SSE end-to-end (фікс Ctrl+Z): server-initiated undo → кадр
         # 'event: paint' з голим payload (раніше event-рядка не було взагалі,

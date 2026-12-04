@@ -4,6 +4,29 @@
 
 ## 04.12.2026
 
+- **Живий тест (вечір): Ctrl+Z товщини, ghost-виділення після видалення.**
+  - **Ctrl+Z для товщини (корінь):** `_on_thickness_change` і
+    `painter.apply_thickness_to_all` мутували `thickness` БЕЗ undo-запису —
+    Ctrl+Z «не працював» для товщини і знімав ПОПЕРЕДНЮ дію (могла зникнути
+    намальована лінія; так само поводився сайз при розсинхроненому стані).
+    Фікс: `("update", …, {"thickness": старий})` з коалесингом «один запис
+    на протягування»; select-all — новий op `("thickness_all", map_id,
+    [(idx, старий)…])` + гілка в `ctrl_z_undo`.
+  - **Крапки виділення лишалися після видалення/undo (корінь):** `sel` у
+    веб-payload будувався ЛИШЕ з `painter._editing_idx`, а «режим
+    редагування» — з `palette._edit_obj`; `exit_edit_mode()` починається з
+    `if self._edit_obj is None: return` і не чистить індекс → ghost/зміщений
+    `_editing_idx` давав крапки на «сусідньому» елементі до наступного кліку.
+    Фікс: `sel` валідний лише за identity (`drawings[idx] is palette._edit_obj`
+    + `is_in_edit_mode()`); `ctrl_z_undo` примусово ставить `_editing_idx=-1`;
+    слайдери пишуть undo лише після identity-перевірки, інакше
+    `exit_edit_mode()` без запису в ghost.
+  - **Жива верифікація (реальний SendInput Ctrl+Z, 40-byte INPUT, scan-коди):**
+    13/13 — size→Ctrl+Z і thickness→Ctrl+Z відновлюють значення; delete
+    знімає sel; undo-of-delete повертає елемент і лишає sel=null; хоткей
+    живий після всієї серії. Gate 4b **106/106** (+10: thickness single/
+    select-all undo, delete/undo-delete sel).
+
 - **Розмір елементів: Ctrl+Z, дефолт 1.3, товщина ліній незалежна від сайзу.**
   - **Ctrl+Z для сайзу (корінь):** `painting_palette._on_size_change` мутував
     `scale` (слайдер) і `painter.apply_scale_to_all` (select-all) БЕЗ запису

@@ -511,9 +511,15 @@ class Bridge:
         sel = None
         try:
             idx = int(getattr(painter, "_editing_idx", -1))
-            if idx >= 0 and map_id:
+            # ЄДИНЕ джерело правди (фікс 04.12.2026): виділення валідне лише
+            # коли палітра реально редагує ЦЕЙ об'єкт (identity), а не лише
+            # за індексом — інакше ghost/зміщений _editing_idx давав «крапки
+            # виділення на сусідньому елементі» після undo/видалення.
+            edit_obj = getattr(palette, "_edit_obj", None) if palette else None
+            if (idx >= 0 and map_id and edit_obj is not None
+                    and palette.is_in_edit_mode()):
                 objs = painter.drawings.get(map_id) or []
-                if idx < len(objs):
+                if idx < len(objs) and objs[idx] is edit_obj:
                     el = objs[idx]
                     coords = el.get("coords") or []
                     vis_i = next((i for i, v in enumerate(local) if v is el),
