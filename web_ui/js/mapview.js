@@ -557,7 +557,7 @@ var MapView = (function () {
       /* Розмір крапок (04.12.2026): лінії — фіксовані (тонкі, крапки видно);
          text з POI-іконками — ореол під розмір іконки (гліф ~poiBase px
          повністю закривав 9px ореол) + світліша обводка по краю ореолу. */
-      var haloR = 9, coreR = 4.5, edge = false;
+      var haloR = 6.3, coreR = 4.5, edge = false;
       if (sel.type === "text") {
         var el = (st && st.els && typeof sel.i === "number")
           ? st.els[sel.i] : null;
@@ -569,7 +569,7 @@ var MapView = (function () {
           var objScale = el.scale;
           var scR = (R.size || 0) / 800.0;
           var poiBase = Math.max(12, Math.trunc(48 * scR * objScale));
-          haloR = Math.max(9, poiBase / 2 + 5);
+          haloR = Math.max(6.3, (poiBase / 2 + 5) * 0.7);
           edge = true;
         }
       }
