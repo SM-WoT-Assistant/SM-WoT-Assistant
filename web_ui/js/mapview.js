@@ -554,17 +554,41 @@ var MapView = (function () {
       } else if (c.length >= 4) {
         pts = [[c[0], c[1]], [c[2], c[3]]];
       }
+      /* Розмір крапок (04.12.2026): лінії — фіксовані (тонкі, крапки видно);
+         text з POI-іконками — ореол під розмір іконки (гліф ~poiBase px
+         повністю закривав 9px ореол) + світліша обводка по краю ореолу. */
+      var haloR = 9, coreR = 4.5, edge = false;
+      if (sel.type === "text") {
+        var el = (st && st.els && typeof sel.i === "number")
+          ? st.els[sel.i] : null;
+        var poi = el && el.poi ? el.poi : [];
+        if (typeof poi === "string") {
+          poi = poi.indexOf("xvm_") === 0 ? [1] : [];
+        }
+        if (el && el.scale != null && poi && poi.length) {
+          var objScale = el.scale;
+          var scR = (R.size || 0) / 800.0;
+          var poiBase = Math.max(12, Math.trunc(48 * scR * objScale));
+          haloR = Math.max(9, poiBase / 2 + 5);
+          edge = true;
+        }
+      }
       var out = [];
       for (var i = 0; i < pts.length; i++) {
         var x = R.x + pts[i][0] * R.size;
         var y = R.y + pts[i][1] * R.size;
         out.push({ x: x, y: y });
         ctx.beginPath();
-        ctx.arc(x, y, 9, 0, Math.PI * 2);
+        ctx.arc(x, y, haloR, 0, Math.PI * 2);
         ctx.fillStyle = "rgba(255,255,255,0.16)";
         ctx.fill();
+        if (edge) {
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = "rgba(255,255,255,0.35)";
+          ctx.stroke();
+        }
         ctx.beginPath();
-        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.arc(x, y, coreR, 0, Math.PI * 2);
         ctx.fillStyle = "#f2f2f2";
         ctx.fill();
         ctx.lineWidth = 1.5;
