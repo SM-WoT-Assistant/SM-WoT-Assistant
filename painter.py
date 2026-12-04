@@ -1885,6 +1885,12 @@ class MapPainter:
         return visible, group_scheme_els
 
     def redraw(self, cw=None, ch=None):
+        # Web move-drag (04.12.2026): кожен drag викликав повний redraw
+        # прихованого Tk-канваса (POI-вимірювання) — p50 drag 76 мс. Під час
+        # серії drag'ів у web-режимі перемальовку пропускаємо; фінальний
+        # redraw робить release/on_move_release.
+        if getattr(self, "_web_skip_redraw", False):
+            return
         if not self.app.current_map_eng: return
         map_id = self.app.current_map_eng
 

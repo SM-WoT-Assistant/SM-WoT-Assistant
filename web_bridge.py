@@ -506,32 +506,8 @@ class Bridge:
                 pass
         # Маркер виділення (03.12.2026): браузер малює точки-маніпулятори на
         # опорних точках ВИДІЛЕНОГО елемента (не рамку навколо об'єкта).
-        # Беремо елемент з drawings за _editing_idx і перевіряємо, що він є
-        # у visible-списку (identity) — інакше індекси розійшлися б з фільтром.
-        sel = None
-        try:
-            idx = int(getattr(painter, "_editing_idx", -1))
-            # ЄДИНЕ джерело правди (фікс 04.12.2026): виділення валідне лише
-            # коли палітра реально редагує ЦЕЙ об'єкт (identity), а не лише
-            # за індексом — інакше ghost/зміщений _editing_idx давав «крапки
-            # виділення на сусідньому елементі» після undo/видалення.
-            edit_obj = getattr(palette, "_edit_obj", None) if palette else None
-            if (idx >= 0 and map_id and edit_obj is not None
-                    and palette.is_in_edit_mode()):
-                objs = painter.drawings.get(map_id) or []
-                if idx < len(objs) and objs[idx] is edit_obj:
-                    el = objs[idx]
-                    coords = el.get("coords") or []
-                    vis_i = next((i for i, v in enumerate(local) if v is el),
-                                 None)
-                    if len(coords) >= 2 and vis_i is not None:
-                        sel = {"type": el.get("type"),
-                               "coords": [float(c) for c in coords],
-                               # індекс у visible-списку (local+group) —
-                               # для локального перетягування крапки (Phase 3)
-                               "i": int(vis_i)}
-        except Exception:
-            sel = None
+        # ЄДИНЕ джерело правди — identity-гард у _selection_payload.
+        sel = self._selection_payload(map_id, local)
         return {
             "map_id": map_id,
             "mode": app.selected_battle_mode.get(),
@@ -589,6 +565,76 @@ class Bridge:
         painter.save_drawings()  # у web-режимі — debounced інстанс-патч
         painter._autosave_active_scheme()
         return True
+
+    def _selection_payload(self, map_id, local):
+        """sel для виділеного елемента — ЛИШЕ за identity з palette._edit_obj.
+
+        Фікс 04.12.2026: `sel` визначався лише за `_editing_idx`, а «режим
+        редагування» живе в `palette._edit_obj`; ghost/зміщений індекс давав
+        крапки виділення на «сусідньому» елементі.
+        """
+        palette = getattr(self.app, "drawing_palette", None)
+        painter = self.app.painter
+        try:
+            idx = int(getattr(painter, "_editing_idx", -1))
+            edit_obj = getattr(palette, "_edit_obj", None) if palette else None
+            if (idx >= 0 and map_id and edit_obj is not None
+                    and palette.is_in_edit_mode()):
+                objs = painter.drawings.get(map_id) or []
+                if idx < len(objs) and objs[idx] is edit_obj:
+                    el = objs[idx]
+                    coords = el.get("coords") or []
+                    vis_i = next((i for i, v in enumerate(local) if v is el),
+                                 None)
+                    if len(coords) >= 2 and vis_i is not None:
+                        return {"type": el.get("type"),
+                                "coords": [float(c) for c in coords],
+                                # індекс у visible-списку (local+group) —
+                                # для локального перетягування крапки (Phase 3)
+                                "i": int(vis_i)}
+        except Exception:
+            pass
+        return None
+
+    def _paint_moved_delta(self):
+        """Slim-дельта РУХУ елемента(ів) — 04.12.2026.
+
+        Повний payload на кожен drag (24 КБ, p50 76 мс) не давав реального
+        часу — браузер відставав від курсора. Віддаємо лише переміщені
+        coords (visible-індекси за identity) + sel; клієнт патчить st.els.
+        """
+        app = self.app
+        painter = app.painter
+        map_id = getattr(app, "current_map_eng", None)
+        moved = []
+        local = []
+        if map_id:
+            objs = painter.drawings.get(map_id) or []
+            drag = getattr(painter, "move_drag", None) or {}
+            if drag.get("group"):
+                targets = [i for i, _o in drag["group"]]
+            elif drag.get("index") is not None:
+                targets = [drag["index"]]
+            else:
+                targets = []
+            target_ids = set()
+            for t_i in targets:
+                if isinstance(t_i, int) and 0 <= t_i < len(objs):
+                    target_ids.add(id(objs[t_i]))
+            if target_ids:
+                local, _group = painter.collect_visible(map_id)
+                for j, el in enumerate(local):
+                    if id(el) in target_ids:
+                        item = {"i": j,
+                                "coords": [float(c)
+                                           for c in (el.get("coords") or [])]}
+                        tc = el.get("text_coords")
+                        if tc:
+                            item["text_coords"] = [float(c) for c in tc]
+                        moved.append(item)
+        return {"moved": moved,
+                "sel": self._selection_payload(map_id, local),
+                "last_seq": int(self._last_seq)}
 
     def _emit_paint(self):
         """SSE 'paint' (головний потік — викликається з emit-обгорток)."""
@@ -817,18 +863,28 @@ class Bridge:
                     if t == "press":
                         p.on_press(ev)
                     elif t == "drag":
-                        p.on_drag(ev)
+                        # Web move-drag (04.12.2026): повний redraw прихованого
+                        # Tk-канваса на кожен drag коштував десятки мс — під
+                        # час серії drag'ів пропускаємо (фінальний — release).
+                        skip = bool(getattr(p, "move_drag_active", False))
+                        if skip:
+                            p._web_skip_redraw = True
+                        try:
+                            p.on_drag(ev)
+                        finally:
+                            if skip:
+                                p._web_skip_redraw = False
                     elif t == "release":
                         p.on_release(ev)
                     else:  # rclick — hit-test ТІЛЬКИ (модалку малює HTML)
                         idx, kind = p._find_object_index_at(xt, yt)
                         extra = {"idx": int(idx), "kind": kind}
                     if t == "drag":
-                        # B2 (03.12.2026): під час РУХУ елемента (move_drag)
-                        # координати вже змінені — браузер має бачити їх ще до
-                        # release, інакше елемент «стрибає» лише на відпусканні.
+                        # Рух елемента (04.12.2026): slim-дельта — лише
+                        # переміщені coords + sel (повний payload 24 КБ
+                        # давав p50 76 мс і елемент відставав від курсора).
                         if getattr(p, "move_drag_active", False):
-                            return extra, bridge._paint_payload()
+                            return extra, bridge._paint_moved_delta()
                         # A3: slim — елементи/palette під малюванням не змінюються
                         return extra, {
                             "preview": bridge._paint_preview(),

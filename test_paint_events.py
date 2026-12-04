@@ -765,6 +765,40 @@ def section_live_http(real_sha_before: str) -> None:
               len(_http("GET", base + "/api/paint/state")["elements"]["local"])
               == n0)
 
+        # M (04.12.2026): РУХ елемента — slim-дельта замість повного payload
+        # (було 24 КБ / p50 76 мс -> тепер ~200 Б / p50 ~7 мс).
+        _http("POST", base + "/api/paint/palette",
+              {"action": "tool", "value": "marker"})
+        _http("POST", base + "/api/paint/event",
+              {"t": "press", "x": 200, "y": 260, "seq": 55})
+        _http("POST", base + "/api/paint/event",
+              {"t": "release", "x": 280, "y": 300, "seq": 56})
+        _http("POST", base + "/api/paint/palette",
+              {"action": "tool", "value": "select"})
+        _http("POST", base + "/api/paint/event",
+              {"t": "press", "x": 200, "y": 260, "seq": 57})
+        rd = _http("POST", base + "/api/paint/event",
+                   {"t": "drag", "x": 260, "y": 320, "seq": 58})
+        mv_payload_bytes = len(json.dumps(rd))
+        check("move-drag returns slim 'moved' delta",
+              isinstance(rd.get("moved"), list) and len(rd["moved"]) >= 1
+              and "elements" not in rd and mv_payload_bytes < 4000,
+              f"bytes={mv_payload_bytes}")
+        mv0 = (rd.get("moved") or [{}])[0]
+        check("move-drag delta carries updated coords",
+              isinstance(mv0.get("coords"), list)
+              and len(mv0["coords"]) == 4, str(mv0)[:120])
+        check("move-drag keeps selection and matches visible index",
+              bool(rd.get("sel")) and rd["sel"].get("i") == mv0.get("i"),
+              str(rd.get("sel"))[:120])
+        _http("POST", base + "/api/paint/event",
+              {"t": "release", "x": 260, "y": 320, "seq": 59})
+        _http("POST", base + "/api/paint/palette", {"action": "undo"})
+        _http("POST", base + "/api/paint/palette", {"action": "undo"})
+        check("move-test cleanup back to n0",
+              len(_http("GET", base + "/api/paint/state")["elements"]["local"])
+              == n0)
+
         # S (04.12.2026): Ctrl+Z для САЙЗУ — слайдер раніше мутував scale
         # без undo-запису. Стартовий scale читаємо динамічно (база може вже
         # бути 1.3 після міграції). Для очищення стека — перезапуск немає,
@@ -1133,6 +1167,42 @@ window.__e2e_ep = null;
 
 POLL = "JSON.stringify(window.%s)"
 
+E2E_DELETE = r'''
+window.__e2e_del = null;
+(async function () {
+  try {
+    var g = window.MapView && window.MapView.glue;
+    var st = g && g.st;
+    if (!st) { window.__e2e_del = {err: "no st"}; return; }
+    var cv = document.getElementById("cv");
+    var r = cv.getBoundingClientRect();
+    function pe(type, x, y) {
+      cv.dispatchEvent(new PointerEvent(type, {
+        button: 0, bubbles: true, pointerId: 12,
+        clientX: r.left + x, clientY: r.top + y,
+      }));
+    }
+    if (!st.sel) {
+      pe("pointerdown", 240, 240);
+      await new Promise(function (q) { setTimeout(q, 120); });
+      pe("pointerup", 240, 240);
+      await new Promise(function (q) { setTimeout(q, 700); });
+    }
+    var hadSel = !!(st.sel);
+    var handlesBefore = (st.handles || []).length;
+    document.dispatchEvent(new KeyboardEvent("keydown", {
+      code: "Delete", bubbles: true,
+    }));
+    await new Promise(function (q) { setTimeout(q, 900); });
+    window.__e2e_del = {ok: true, hadSel: hadSel,
+                        handlesBefore: handlesBefore,
+                        sel: st.sel || null,
+                        handles: (st.handles || []).length,
+                        els: (st.els || []).length};
+  } catch (e) { window.__e2e_del = {err: String(e)}; }
+})();
+'''
+
 def call(script):
     out = win.evaluate_js(script)
     return json.loads(out) if isinstance(out, str) else {"raw": out}
@@ -1167,6 +1237,8 @@ def run():
         time.sleep(0.6)
         call(E2E_EP)
         result["ep"] = poll("__e2e_ep", timeout=12) or {"err": "ep timeout"}
+        call(E2E_DELETE)
+        result["del"] = poll("__e2e_del", timeout=10) or {"err": "del timeout"}
     except Exception as e:  # noqa: BLE001
         result["err"] = repr(e)
     time.sleep(0.2)
@@ -1264,6 +1336,14 @@ def section_live_js(real_sha_before: str) -> None:
                      and (b4[2] != a4[2] or b4[3] != a4[3]))
             check("JS handle drag moved ONLY the end point", ok_ep,
                   str(ep)[:220])
+            # 04.12.2026: після DELETE крапки мусять зникати ОДРАЗУ
+            # (applyPaint раніше рендерив зі старим st.sel — ghost-handles)
+            dl = res.get("del") or {}
+            check("JS delete cleared sel in page state",
+                  dl.get("ok") is True and dl.get("hadSel") is True
+                  and dl.get("sel") is None, str(dl)[:220])
+            check("JS delete cleared handles immediately (no ghosts)",
+                  dl.get("handles") == 0, str(dl)[:220])
         # D3 ще раз після JS-прогону
         real = os.path.join(os.environ.get("APPDATA", ""),
                             "SM WoT Assistant", "map_drawings.json")

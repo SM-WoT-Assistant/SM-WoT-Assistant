@@ -25,8 +25,8 @@
   var seq = 0;
   var opQueue = Promise.resolve();   /* серіалізація: press→drag→release */
   var pressing = false;
-  var pendingMove = null;
-  var moveRaf = 0;
+  var dragSlot = null;   /* найновіше положення, ще не відправлене (drag) */
+  var dragBusy = false;  /* drag-запит у польоті — рівно ОДИН за раз */
   var lastW = 0, lastH = 0;
   var ctxMenu = null, ctxIdx = -1;
   var epDrag = null;   /* Phase 3: перетягування однієї опорної точки */
@@ -74,6 +74,31 @@
     });
   }
 
+  /* ---- drag-коалесинг (04.12.2026): один drag у польоті, новіші
+     положення ЗАМІНЮЮТЬ очікуюче, а не додаються в чергу. Раніше кожен
+     pointermove ставив запит у серіалізовану чергу: при повільній
+     відповіді черга росла і елемент відставав від курсора на секунди. */
+  function sendDragNow(d) {
+    var label = "drag:" + Math.round(d.x) + "," + Math.round(d.y);
+    enqueue(function () {
+      seq += 1;
+      window.__paint.seq = seq;
+      window.__paint.sent.push(label);
+      return postJSON("/api/paint/event", {
+        t: "drag", x: Math.round(d.x), y: Math.round(d.y),
+        ctrl: !!d.ctrl, shift: !!d.shift, seq: seq,
+      }).then(function (p) { applyPaint(p); dragBusy = false; flushDrag(); });
+    });
+  }
+
+  function flushDrag() {
+    if (dragBusy || !dragSlot) return;
+    var d = dragSlot;
+    dragSlot = null;
+    dragBusy = true;
+    sendDragNow(d);
+  }
+
   function sendKey(code, ctrl, shift, phase) {
     return enqueue(function () {
       return postJSON("/api/paint/key", {
@@ -108,10 +133,31 @@
     window.__paint.applied += 1;
     var g = (window.MapView && window.MapView.glue) || null;
     var st = g && g.st;
+    /* ВИДІЛЕННЯ — ДО рендера (фікс 04.12.2026): раніше st.sel присвоювався
+       ПІСЛЯ g.render(), тому відповідь на видалення малювала крапки зі
+       СТАРОГО sel (ghost-handles до наступного кліку). */
+    if (st && p.sel !== undefined) st.sel = p.sel;
     if (st && p.palette) {
       /* tool/selAll — для хіт-тесту крапок (select) і шару select-all */
       st.tool = p.palette.tool || null;
       st.selAll = !!p.palette.select_all;
+    }
+    var rendered = false;
+    if (st && p.moved) {
+      /* slim-дельта руху елемента (04.12.2026): патчимо лише переміщені
+         coords, без повного списку/palette (повний payload руху = 24 КБ
+         і p50 76 мс — елемент відставав від курсора). */
+      var mels = (st.els || []).slice();
+      for (var mi = 0; mi < p.moved.length; mi++) {
+        var mv = p.moved[mi];
+        if (!mv || typeof mv.i !== "number" || !mels[mv.i]) continue;
+        var patched = Object.assign({}, mels[mv.i], { coords: mv.coords });
+        if (mv.text_coords) patched.text_coords = mv.text_coords;
+        mels[mv.i] = patched;
+      }
+      st.els = mels;
+      st.primsEls = null;
+      if (g.render) { g.render(); rendered = true; }
     }
     if (st && p.elements) {
       var els = (p.elements.local || []).concat(p.elements.group || []);
@@ -138,16 +184,16 @@
         }
         if (g.render) g.render();
       }
+      rendered = true;
       var elCount = document.getElementById("elCount");
       if (elCount) elCount.textContent = String(els.length);
     } else if (st && p.preview !== undefined) {
       /* A3 slim-drag: тільки прев'ю — елементи/palette не відправлялись */
       st.preview = p.preview || null;
-      if (g.render) g.render();
+      if (g.render) { g.render(); rendered = true; }
     }
-    /* маркер виділеного елемента (03.12.2026): повні payload'и несуть "sel"
-       (координати виділеного елемента або null); slim-drag — не несе */
-    if (st && p.sel !== undefined) st.sel = p.sel;
+    /* лише sel змінився (deselect/undo без елементів) — перемалювати крапки */
+    if (st && p.sel !== undefined && !rendered && g.render) g.render();
     if (p.palette) syncPalette(p.palette);
     if (p.mode) {
       var rr = document.querySelector('input[name="bmode"][value="' + p.mode + '"]');
@@ -296,16 +342,9 @@
       return;
     }
     if (!pressing) return;
-    pendingMove = { e: e, c: evXY(e) };
-    if (!moveRaf) {
-      moveRaf = requestAnimationFrame(function () {
-        moveRaf = 0;
-        if (!pressing || !pendingMove) return;
-        var pm = pendingMove;
-        pendingMove = null;
-        sendEvent("drag", pm.c.x, pm.c.y, pm.e.ctrlKey, pm.e.shiftKey);
-      });
-    }
+    var c = evXY(e);
+    dragSlot = { x: c.x, y: c.y, ctrl: e.ctrlKey, shift: e.shiftKey };
+    flushDrag();
   });
 
   function cancelEpDrag() {
@@ -347,14 +386,11 @@
     }
     if (!pressing) return;
     pressing = false;
-    if (moveRaf) {
-      cancelAnimationFrame(moveRaf);
-      moveRaf = 0;
-      if (pendingMove) {
-        var pm = pendingMove;
-        pendingMove = null;
-        sendEvent("drag", pm.c.x, pm.c.y, pm.e.ctrlKey, pm.e.shiftKey);
-      }
+    if (dragSlot) {
+      /* очікуючий drag — у чергу ПЕРЕД release (порядок збережено) */
+      var d0m = dragSlot;
+      dragSlot = null;
+      sendDragNow(d0m);
     }
     var c = evXY(e);
     sendEvent("release", c.x, c.y, e.ctrlKey, e.shiftKey);
