@@ -412,8 +412,14 @@ def regenerate_map_dictionary(lm):
     dict_path = os.path.join(config.BASE_DIR, "extracted_maps", "map_dictionary.json")
     old_dict = {}
     if os.path.exists(dict_path):
-        with open(dict_path, "r", encoding="utf-8") as f:
-            old_dict = json.load(f)
+        try:
+            with open(dict_path, "r", encoding="utf-8") as f:
+                old_dict = json.load(f)
+        except (ValueError, OSError):
+            # NUL-пошкодження (power-loss клас, #2094): не валимо startup —
+            # словник повністю відновлюється з arenas.mo нижче.
+            print("[LANG] regenerate_map_dictionary: old dict unreadable, rebuilding")
+            old_dict = {}
 
     new_dict = {}
     for msgid, name in map_names.items():
@@ -424,8 +430,8 @@ def regenerate_map_dictionary(lm):
         if kid not in new_dict:
             new_dict[kid] = old_dict[kid]
 
-    with open(dict_path, "w", encoding="utf-8") as f:
-        json.dump(new_dict, f, indent=2, ensure_ascii=False)
+    import safe_io
+    safe_io.write_json(dict_path, new_dict, indent=2)
     print(f"[LANG] regenerate_map_dictionary: {len(new_dict)} maps written")
 
 

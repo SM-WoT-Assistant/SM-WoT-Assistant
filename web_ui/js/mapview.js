@@ -554,11 +554,11 @@ var MapView = (function () {
       } else if (c.length >= 4) {
         pts = [[c[0], c[1]], [c[2], c[3]]];
       }
-      /* Розмір крапок (04.12.2026): лінії — фіксовані 5px (тонкі, крапки
-         видно); text з POI-іконками — кільце на 5px більше за гліф
+      /* Розмір крапок (04.12.2026): лінії — фіксовані 4px (тонкі, крапки
+         видно); text з POI-іконками — кільце на 4px більше за гліф
          (гліф закриває менший ореол) + світліша обводка краю.
          idxHint — для select-all (елемент передається напряму). */
-      var haloR = 5, coreR = 4.5, edge = false;
+      var haloR = 4, coreR = 4.5, edge = false;
       if (sel.type === "text") {
         var el = (st && st.els)
           ? (typeof sel.i === "number" ? st.els[sel.i]
@@ -572,7 +572,7 @@ var MapView = (function () {
           var objScale = el.scale;
           var scR = (R.size || 0) / 800.0;
           var poiBase = Math.max(12, Math.trunc(48 * scR * objScale));
-          haloR = Math.max(5, poiBase / 2 + 5);
+          haloR = Math.max(4, poiBase / 2 + 4);
           edge = true;
         }
       }

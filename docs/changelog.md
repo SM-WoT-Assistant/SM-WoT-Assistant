@@ -4,6 +4,16 @@
 
 ## 04.12.2026
 
+- **Ореол 4px; відновлено NUL-пошкоджений map_dictionary.json.**
+  Ореол: лінії `5 → 4`, іконки `poiBase/2 + 4`. Інцидент класу #2094:
+  `extracted_maps/map_dictionary.json` = 4292 NUL-байтів (power-loss під
+  час запису) → старт без жодної мапи (Gate 4b упав на `maps[0]`).
+  Відновлено з `dist/…v2.0.1/_internal` (95 мап). Корінь закрито:
+  `regenerate_map_dictionary` читає старий словник у try/except
+  (ValueError/OSError → повна перебудова з arenas.mo) і пише через
+  `safe_io.write_json` (atomic tmp→fsync→replace). Gate 4b **112/112**,
+  dictionary після регенерації — 95 мап, 0 NUL.
+
 - **Ореол: лінії → 5px, іконки → +5px до гліфа, виправлено ALL.**
   Лінії (marker/arrow/brush): радіус ореолу `6.3 → 5`. POI/text: ореол =
   `poiBase/2 + 5` (тонке кільце на 5px більше за гліф; множник ×0.7
