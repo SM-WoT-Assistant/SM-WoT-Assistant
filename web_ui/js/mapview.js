@@ -527,6 +527,29 @@ var MapView = (function () {
       return mctx.measureText(String.fromCharCode(code)).width + Math.trunc(4 * sc);
     }
 
+    /* Реальна «фарба» гліфа (ink-box), а не em: XVM-іконки займають різну
+       частку em (код 45 — ~34%, код 65 — ~80%), тому ореол від font-size
+       виглядав величезним навколо маленьких іконок (05.12.2026). */
+    var _inkCache = {};
+    function glyphInk(code, sz) {
+      var key = code + ":" + sz;
+      if (Object.prototype.hasOwnProperty.call(_inkCache, key)) {
+        return _inkCache[key];
+      }
+      mctx.font = sz + "px XVMSymbol";
+      var m = mctx.measureText(String.fromCharCode(code));
+      var l = m.actualBoundingBoxLeft, r = m.actualBoundingBoxRight;
+      var a = m.actualBoundingBoxAscent, d = m.actualBoundingBoxDescent;
+      var ink = null;
+      if (isFinite(l) && isFinite(r) && isFinite(a) && isFinite(d)) {
+        var w = Math.abs(l) + Math.abs(r);
+        var h = Math.abs(a) + Math.abs(d);
+        if (w > 0 && h > 0) ink = Math.max(w, h);
+      }
+      _inkCache[key] = ink;
+      return ink;
+    }
+
     function currentMode() {
       var r = document.querySelector('input[name="bmode"]:checked');
       return r ? r.value : "Standard";
@@ -554,9 +577,10 @@ var MapView = (function () {
       } else if (c.length >= 4) {
         pts = [[c[0], c[1]], [c[2], c[3]]];
       }
-      /* Розмір крапок (04.12.2026): лінії — фіксовані 4px (тонкі, крапки
-         видно); text з POI-іконками — кільце на 4px більше за гліф
-         (гліф закриває менший ореол) + світліша обводка краю.
+      /* Розмір крапок (04-05.12.2026): лінії — фіксовані 4px (тонкі, крапки
+         видно); text з POI-іконками — кільце на 3px більше за РЕАЛЬНУ «фарбу»
+         гліфа (ink-box, не em: інакше маленькі іконки потопають у великому
+         колі) + світліша обводка краю.
          idxHint — для select-all (елемент передається напряму). */
       var haloR = 4, coreR = 4.5, edge = false;
       if (sel.type === "text") {
@@ -572,7 +596,19 @@ var MapView = (function () {
           var objScale = el.scale;
           var scR = (R.size || 0) / 800.0;
           var poiBase = Math.max(12, Math.trunc(48 * scR * objScale));
-          haloR = Math.max(4, poiBase / 2 + 4);
+          var inkMax = 0;
+          for (var qi = 0; qi < poi.length; qi++) {
+            var qcode = poi[qi];
+            if (qcode === "tree") {
+              inkMax = Math.max(inkMax, Math.trunc(poiBase * 0.5));
+              continue;
+            }
+            var gsz = Math.trunc(poiBase *
+              (XVM_SCALE[qcode] != null ? XVM_SCALE[qcode] : 1.0));
+            var ink = glyphInk(qcode, gsz);
+            inkMax = Math.max(inkMax, ink != null ? ink : gsz);
+          }
+          haloR = Math.max(4, inkMax / 2 + 3);
           edge = true;
         }
       }
