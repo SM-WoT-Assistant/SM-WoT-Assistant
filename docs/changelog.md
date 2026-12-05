@@ -4,6 +4,22 @@
 
 ## 05.12.2026
 
+- **Етап 5a веб-UI: SAVE / LOAD / NEW схем на topbar (real behavior, не заглушки).**
+  Tk-логіка винесена в ядра БЕЗ зміни поведінки: `_validate_scheme_name_desc`
+  (обидва поля; ім'я унікальне user-wide крім `exclude_id`; base no-overwrite),
+  `_save_scheme_named`, `_new_scheme_named` (нова схема = копія канваса, потім
+  clear), `_scheme_load_core(ask_confirm)` з усіма гвардами (autosave за
+  `_editing_scheme`/coords-match, base-edit guard). Tk-обгортки викликають ядра —
+  поведінка діалогів/`_last_valid_scheme_display` ідентична.
+  Bridge: `scheme_defaults` / `scheme_save` / `scheme_new` / `scheme_load`
+  (`decision: discard|save_as|cancel`; гвард → `scheme_confirm`), відповіді =
+  paint-payload + `scheme_*` (та сама шина applyPaint). HTML: модалка name+desc
+  з повторною помилкою, 3-кнопкова load-guard (Cancel/Don't save/Save as),
+  btnSave/btnNew/btnLoad + schemeSel; список фільтрується мапа×режим (#1942),
+  optgroup My/Downloaded/Base. Гейт: **test_scheme_ops.py 35/35** (temp APPDATA;
+  dup-name, guard→discard, guard→save_as, new=copy+clear, лічильники, D3 sha);
+  регресії 4b 112/112, 2 65/65, 4a PASS, coords 14/14.
+
 - **Ореол крапок виділення — від реальної «фарби» гліфа (ink-box).**
   Корінь «ореол не змінюється / завеликий»: ореол рахувався від font-size
   (poiBase), а XVM-гліфи займають різну частку em (код 45 — 34%, код 65 —

@@ -1284,9 +1284,66 @@ class DrawingPalette(tk.Toplevel):
             return None
         return result[0]
 
+    def _validate_scheme_name_desc(self, name, desc, exclude_id=None,
+                                   force_new_name=False, orig_base_name=""):
+        """Pure validation for scheme name+desc (Tk dialogs share the rules).
+
+        Returns localized error text or None. Mirrors _ask_scheme_name_desc +
+        _show_save_or_discard_dialog checks: both fields required; name unique
+        user-wide except exclude_id; base schemes not overwritable by users.
+        """
+        import tactics_manager
+        import config
+        name = (name or "").strip()
+        desc = (desc or "").strip()
+        if not name or not desc:
+            return self.app.t('ui', 'save_fields_required')
+        if force_new_name and name == (orig_base_name or ""):
+            return self.app.t('ui', 'base_no_overwrite')
+        try:
+            db = tactics_manager._load_db(config.SCHEMES_FILE)
+            for did, s in db.items():
+                if exclude_id and did == exclude_id:
+                    continue
+                if (s.get("scheme_name") or "").strip() == name:
+                    if (s.get('is_base')
+                            and not getattr(self.app, '_admin_present', False)):
+                        return self.app.t('ui', 'base_no_overwrite')
+                    return self.app.t('ui', 'scheme_name_duplicate')
+        except Exception:
+            pass  # БД недоступна — не блокуємо збереження
+        return None
+
+    def _save_scheme_named(self, scheme_name, description):
+        """Core save: persist current canvas as a scheme (no dialog).
+
+        Used by the Tk Save dialog (after input) and the web bridge.
+        Returns (ok, text).
+        """
+        import tactics_manager
+        import config
+        map_id = self.app.current_map_eng
+        if not map_id:
+            return False, "No map selected"
+        map_name = config.MAP_NAMES_EN.get(map_id, map_id)
+        drawings = self.app.painter.drawings
+        if map_id not in drawings or not drawings[map_id]:
+            return False, "No drawings to save."
+        mode = self.app.scheme_save_mode()
+        ok, result_text = tactics_manager.save_scheme_to_db(
+            config.SCHEMES_FILE, map_id, map_name, mode, drawings,
+            scheme_name=scheme_name, description=description,
+            section='tactic' if getattr(self.app, 'active_view', 'maps') == 'tactic' else 'maps')
+        if ok:
+            self.app.status_label.config(text=f"Saved: {scheme_name}", bg="#1a3322")
+            if hasattr(self.app, '_refresh_saved_schemes_list'):
+                self.app._refresh_saved_schemes_list()
+            return True, result_text
+        self.app.status_label.config(text=f"Save error: {result_text}", bg="#332222")
+        return False, result_text
+
     def _choose_save_action(self):
         self._lift_self()
-        import tactics_manager
         import config
         map_id = self.app.current_map_eng
         if not map_id:
@@ -1310,17 +1367,8 @@ class DrawingPalette(tk.Toplevel):
             return False
         scheme_name, description = result
 
-        ok, result_text = tactics_manager.save_scheme_to_db(
-            config.SCHEMES_FILE, map_id, map_name, mode, drawings,
-            scheme_name=scheme_name, description=description, section='tactic' if getattr(self.app, 'active_view', 'maps') == 'tactic' else 'maps')
-        if ok:
-            self.app.status_label.config(text=f"Saved: {scheme_name}", bg="#1a3322")
-            if hasattr(self.app, '_refresh_saved_schemes_list'):
-                self.app._refresh_saved_schemes_list()
-            return True
-        else:
-            self.app.status_label.config(text=f"Save error: {result_text}", bg="#332222")
-            return False
+        ok, _text = self._save_scheme_named(scheme_name, description)
+        return ok
 
     def _show_choice_inline(self, title, btn1_text, btn1_cmd, btn2_text, btn2_cmd):
         for w in self._choice_frame.winfo_children():

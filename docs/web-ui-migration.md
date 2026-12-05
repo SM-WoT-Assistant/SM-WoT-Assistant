@@ -378,6 +378,34 @@ web_bridge `_apply_endpoint` (undo формату "move", `painter.py` diff=0;
 ### Етап 5 — Схеми: save / load / import / export / community / base / groups
 Ті самі функції, винесені в API. Гейт = **протокол безвтратності (розділ 5)** на реальних даних.
 
+**5a (виконано 05.12.2026) — SAVE / LOAD / NEW на topbar.**
+- **Python-ядра (поведінка Tk без змін):** `painting_palette._validate_scheme_name_desc`
+  (обидва поля обов'язкові; ім'я унікальне user-wide, крім `exclude_id`; base —
+  no-overwrite), `_save_scheme_named` (persist + статус + refresh),
+  `WotAssistantHQ._new_scheme_named` (canvas лишається на своїй схемі → нова
+  схема = копія канваса → canvas очищується → прив'язка `_editing_scheme`),
+  `WotAssistantHQ._scheme_load_core(scheme, ask_confirm)` з усіма Tk-гвардами
+  (autosave за `_editing_scheme`/coords-match, base-edit guard) і поверненням
+  True/False; Tk-обгортки `_choose_save_action` / `_on_new_scheme_clicked` /
+  `_on_saved_scheme_select_impl` викликають ядра (alias
+  `_last_valid_scheme_display` збережено в обгортці).
+- **Bridge:** дії `scheme_defaults` (дефолтні імена save/new/load_guard +
+  exclude_id), `scheme_save`, `scheme_new`, `scheme_load`
+  (`decision: "" | "discard" | "save_as" | "cancel"`; перший виклик, що впирається
+  в гвард, повертає `scheme_confirm`). Усі відповіді — paint-payload + `scheme_*`
+  ключі (та сама шина, один `applyPaint`).
+- **HTML/JS:** модалка (name+desc, помилки повторно), 3-кнопкова load-guard
+  (Cancel / Don't save / Save as), btnSave/btnNew/btnLoad + `schemeSel` change →
+  `scheme_load`; список схем фільтрується мапа×режим (#1942), групується
+  optgroup (My / Downloaded / Base), вибір зберігається після операцій.
+- **Гейт:** `test_scheme_ops.py` **35/35** (temp APPDATA: defaults, валідація,
+  save +1/deep-count, дублікат імені, load own/base, guard→discard,
+  guard→save_as, new = копія канваса + clear, лічильники, unknown id, D3 sha
+  реальних файлів). Регресії: 4b 112/112, 2 65/65, 4a PASS, coords 14/14.
+  `painter.py` / `painting_palette.py` змінені ЛИШЕ додаванням ядер (без змін
+  існуючої логіки).
+- Далі: 5b import/export, 5c community download, 5d base/groups/publish.
+
 ### Етап 6 — SETUP view (`stats_ai.py`)
 Плиткова сітка, фільтри tier/class/nation, пошук із debounce 500ms, популярні танки tier 8–11, детальна картка з TTH/екіпіруванням/екіпажем; іконки віддає сервер із `extracted_icons/**`.
 

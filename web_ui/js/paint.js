@@ -111,7 +111,10 @@
     var body = { action: action, value: value };
     if (extra) for (var k in extra) body[k] = extra[k];
     return enqueue(function () {
-      return postJSON("/api/paint/palette", body).then(applyPaint);
+      return postJSON("/api/paint/palette", body).then(function (p) {
+        applyPaint(p);
+        return p;   /* Етап 5a: scheme_* відповіді читає app.js */
+      });
     });
   }
 
@@ -659,4 +662,11 @@
       });
     } catch (_) { /* SSE недоступний — HTTP-відповідей досить */ }
   })();
+
+  /* Етап 5a: схеми (save/load/new) керуються з app.js через цей API */
+  window.PaintUI = {
+    sendPalette: sendPalette,
+    sendKey: sendKey,
+    applyPaint: applyPaint,
+  };
 })();

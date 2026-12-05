@@ -1642,26 +1642,15 @@ class WotAssistantHQ:
         finally:
             self._scheme_switch_in_progress = False
 
-    def _on_saved_scheme_select_impl(self):
+    def _scheme_load_core(self, scheme, ask_confirm=None):
+        """Core scheme load with the Tk guard semantics (shared with web).
+
+        ask_confirm() -> True to proceed (saved or discard accepted),
+        False to cancel. Returns True if the scheme was loaded.
+        """
         import tactics_manager
-        sel = self.saved_schemes_var.get()
-        if not sel or not hasattr(self, '_saved_schemes_map'):
-            return
-        keys = getattr(self, '_saved_schemes_keys', [])
-        display_texts = list(self.saved_schemes_cb['values']) if self.saved_schemes_cb['values'] else []
-        idx = None
-        for i, dt in enumerate(display_texts):
-            if dt == sel:
-                idx = i
-                break
-        if idx is None or idx >= len(keys):
-            return
-        key = keys[idx]
-        scheme = self._saved_schemes_map.get(key)
         if not scheme or scheme.get("_separator"):
-            if hasattr(self, '_last_valid_scheme_display'):
-                self.saved_schemes_var.set(self._last_valid_scheme_display)
-            return
+            return False
 
         map_id = scheme.get('map_id', '')
         current_map = self.current_map_eng
@@ -1672,11 +1661,8 @@ class WotAssistantHQ:
             if es and es.get('name') and es.get('map_id') == current_map:
                 if (es.get('is_base') and not getattr(self, '_admin_present', False)
                         and self.drawing_palette._base_scheme_changed(es)):
-                    if not self.drawing_palette._show_save_or_discard_dialog(
-                            force_new_name=True):
-                        if hasattr(self, '_last_valid_scheme_display'):
-                            self.saved_schemes_var.set(self._last_valid_scheme_display)
-                        return
+                    if not (ask_confirm and ask_confirm()):
+                        return False
                 elif not (es.get('is_base') and not getattr(self, '_admin_present', False)):
                     tactics_manager.save_scheme_to_db(
                         config.SCHEMES_FILE, current_map,
@@ -1715,11 +1701,8 @@ class WotAssistantHQ:
                     # завантаження іншої схеми перезаписало б їх мовчки.
                     # Даємо вибір: зберегти (з новою назвою) / не зберігати /
                     # скасувати вибір.
-                    if not self.drawing_palette._show_save_or_discard_dialog(
-                            force_new_name=True):
-                        if hasattr(self, '_last_valid_scheme_display'):
-                            self.saved_schemes_var.set(self._last_valid_scheme_display)
-                        return
+                    if not (ask_confirm and ask_confirm()):
+                        return False
 
         drawing_id = scheme.get('drawing_id', '')
         result = tactics_manager.load_scheme_from_db(config.SCHEMES_FILE, drawing_id)
@@ -1751,7 +1734,6 @@ class WotAssistantHQ:
                 self.status_label.config(text="Loaded: %s" % scheme_name, bg="#1a3322")
             self.settings["last_selected_scheme"] = scheme_name
             self.save_settings()
-            self._last_valid_scheme_display = sel
             self._editing_scheme = {
                 "name": scheme.get('scheme_name', ''),
                 "desc": scheme.get('description', ''),
@@ -1760,23 +1742,53 @@ class WotAssistantHQ:
                 "is_base": scheme.get('is_base', False),
                 "battle_mode": scheme.get('battle_mode', self.selected_battle_mode.get()),
             }
+            return True
+        return False
 
-    def _on_new_scheme_clicked(self):
-        """Кнопка 'Нова схема': назва+опис → поточні елементи лишаються на своїй
-        схемі → чиста мапа → палітра відкривається одразу."""
+    def _on_saved_scheme_select_impl(self):
+        sel = self.saved_schemes_var.get()
+        if not sel or not hasattr(self, '_saved_schemes_map'):
+            return
+        keys = getattr(self, '_saved_schemes_keys', [])
+        display_texts = list(self.saved_schemes_cb['values']) if self.saved_schemes_cb['values'] else []
+        idx = None
+        for i, dt in enumerate(display_texts):
+            if dt == sel:
+                idx = i
+                break
+        if idx is None or idx >= len(keys):
+            return
+        key = keys[idx]
+        scheme = self._saved_schemes_map.get(key)
+        if not scheme or scheme.get("_separator"):
+            if hasattr(self, '_last_valid_scheme_display'):
+                self.saved_schemes_var.set(self._last_valid_scheme_display)
+            return
+        ok = self._scheme_load_core(
+            scheme,
+            ask_confirm=lambda: self.drawing_palette._show_save_or_discard_dialog(
+                force_new_name=True))
+        if ok:
+            self._last_valid_scheme_display = sel
+        else:
+            if hasattr(self, '_last_valid_scheme_display'):
+                self.saved_schemes_var.set(self._last_valid_scheme_display)
+
+    def _new_scheme_named(self, name, desc):
+        """Core of the New-scheme flow (after name/desc input).
+
+        Shared by the Tk dialog and the web bridge. Keeps current canvas on
+        its own scheme, creates the new empty scheme, clears the canvas and
+        binds _editing_scheme to the new scheme. Returns (ok, error_text).
+        """
         map_id = self.current_map_eng
         if not map_id:
-            return
+            return False, "No map selected"
         import tactics_manager
         palette = self.drawing_palette
         map_name = config.MAP_NAMES_EN.get(map_id, map_id)
         mode = self.selected_battle_mode.get()
-        # 1. Спершу назва+опис — cancel = нічого не міняється
-        result = palette._ask_scheme_name_desc('new_scheme_title', f"{map_name} [{mode}]")
-        if not result:
-            return
-        name, desc = result
-        # 2. Поточні елементи на канвасі лишаються на своїй схемі
+        # Поточні елементи на канвасі лишаються на своїй схемі
         current = self.painter.drawings.get(map_id, [])
         if current:
             es = getattr(self, '_editing_scheme', None)
@@ -1798,15 +1810,14 @@ class WotAssistantHQ:
                         saved = True
                         break
             # елементи не належать жодній схемі — очищуємо canvas для нової
-        # 3. Спочатку зберігаємо нову схему в БД (навіть з порожніми елементами)
+        # Спочатку зберігаємо нову схему в БД (навіть з порожніми елементами)
         ok, drawing_id = tactics_manager.save_scheme_to_db(
             config.SCHEMES_FILE, map_id, map_name, mode,
             self.painter.drawings, scheme_name=name,
             description=desc, source='local', section='tactic' if self.active_view == 'tactic' else 'maps')
         if not ok:
-            self._show_custom_message("Error", "Failed to save scheme")
-            return
-        # 4. Очищуємо canvas під нову схему
+            return False, "Failed to save scheme"
+        # Очищуємо canvas під нову схему
         self.painter.drawings[map_id] = []
         self.painter._undo_stack.clear()
         self.painter._editing_idx = -1
@@ -1815,7 +1826,7 @@ class WotAssistantHQ:
             self.drawing_palette.update_multi_selection()
         self.data_mgr.save_drawings(self.painter.drawings)
         self.painter.redraw()
-        # 5. Нова активна схема + палітра відкривається одразу
+        # Нова активна схема + палітра відкривається одразу
         self._editing_scheme = {"name": name, "desc": desc, "map_id": map_id, "drawing_id": drawing_id, "new": True, "battle_mode": mode}
         self._refresh_saved_schemes_list()
         # Автовибір нової схеми в списку
@@ -1832,6 +1843,25 @@ class WotAssistantHQ:
         self.settings["last_selected_scheme"] = name
         if palette.state() == 'withdrawn':
             palette.show()
+        return True, ""
+
+    def _on_new_scheme_clicked(self):
+        """Кнопка 'Нова схема': назва+опис → поточні елементи лишаються на своїй
+        схемі → чиста мапа → палітра відкривається одразу."""
+        map_id = self.current_map_eng
+        if not map_id:
+            return
+        palette = self.drawing_palette
+        map_name = config.MAP_NAMES_EN.get(map_id, map_id)
+        mode = self.selected_battle_mode.get()
+        # 1. Спершу назва+опис — cancel = нічого не міняється
+        result = palette._ask_scheme_name_desc('new_scheme_title', f"{map_name} [{mode}]")
+        if not result:
+            return
+        name, desc = result
+        ok, _err = self._new_scheme_named(name, desc)
+        if not ok:
+            self._show_custom_message("Error", "Failed to save scheme")
 
     def _palette_save_current(self, map_id=None):
         """Auto-save current scheme or show save dialog if no active scheme."""

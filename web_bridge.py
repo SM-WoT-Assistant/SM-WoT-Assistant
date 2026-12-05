@@ -596,6 +596,123 @@ class Bridge:
             pass
         return None
 
+    def _scheme_defaults(self, app_):
+        """Дефолти для веб-модалок схем (Етап 5a): save / new / load-guard."""
+        es = getattr(app_, '_editing_scheme', None)
+        map_id = app_.current_map_eng or ""
+        map_name = config.MAP_NAMES_EN.get(map_id, map_id) if map_id else ""
+        mode_save = app_.scheme_save_mode() if map_id else ""
+        mode_ui = app_.selected_battle_mode.get()
+        return {
+            "scheme_defaults": {
+                "map_id": map_id,
+                "save": {
+                    "default_name": (es.get("name") if es and es.get("name")
+                                     else (f"{map_name} [{mode_save}]" if map_id else "")),
+                    "exclude_id": (es.get("drawing_id")
+                                   if es and es.get("drawing_id") else None),
+                    "has_drawings": (bool(app_.painter.drawings.get(map_id))
+                                     if map_id else False),
+                    "mode": mode_save,
+                },
+                "new": {
+                    "default_name": f"{map_name} [{mode_ui}]" if map_id else "",
+                    "mode": mode_ui,
+                },
+                "load_guard": {
+                    "default_name": (f"{es.get('name')} (edited)"
+                                     if es and es.get("name") else ""),
+                    "orig_base_name": (es.get("name")
+                                       if es and es.get("name") else ""),
+                    "exclude_id": (es.get("drawing_id")
+                                   if es and es.get("drawing_id") else None),
+                },
+            }
+        }
+
+    def _scheme_save_web(self, app_, pal, value):
+        """action=scheme_save: зберегти поточний канвас (без Tk-діалогу)."""
+        name = str(value.get("name", "")).strip()
+        desc = str(value.get("desc", "")).strip()
+        es = getattr(app_, '_editing_scheme', None)
+        exclude_id = es.get("drawing_id") if es and es.get("drawing_id") else None
+        err = pal._validate_scheme_name_desc(name, desc, exclude_id=exclude_id)
+        if err:
+            return {"scheme_ok": False, "scheme_error": err}
+        ok, text = pal._save_scheme_named(name, desc)
+        return {"scheme_ok": bool(ok),
+                "scheme_error": (None if ok else (text or "Save failed"))}
+
+    def _scheme_new_web(self, app_, pal, value):
+        """action=scheme_new: нова схема (без Tk-діалогу)."""
+        name = str(value.get("name", "")).strip()
+        desc = str(value.get("desc", "")).strip()
+        err = pal._validate_scheme_name_desc(name, desc)
+        if err:
+            return {"scheme_ok": False, "scheme_error": err}
+        ok, text = app_._new_scheme_named(name, desc)
+        if not ok:
+            return {"scheme_ok": False,
+                    "scheme_error": text or "Failed to save scheme"}
+        return {"scheme_ok": True}
+
+    def _scheme_load_web(self, app_, pal, value):
+        """action=scheme_load: завантажити схему з Tk-гвардами.
+
+        decision: "" (перший виклик) | "discard" | "save_as" | "cancel".
+        Перший виклик, що впирається в гвард, повертає scheme_confirm —
+        JS показує модалку і повторює з decision.
+        """
+        import tactics_manager
+        drawing_id = str(value.get("drawing_id") or "")
+        decision = str(value.get("decision") or "")
+        try:
+            db = tactics_manager._load_db(config.SCHEMES_FILE)
+        except Exception as e:
+            return {"scheme_ok": False, "scheme_error": str(e)}
+        scheme = db.get(drawing_id)
+        if not scheme:
+            return {"scheme_ok": False, "scheme_error": "Unknown scheme"}
+        if decision == "cancel":
+            return {"scheme_ok": False, "scheme_cancelled": True}
+        if decision == "save_as":
+            name = str(value.get("name") or "").strip()
+            desc = str(value.get("desc") or "").strip()
+            es = getattr(app_, '_editing_scheme', None)
+            exclude_id = es.get("drawing_id") if es and es.get("drawing_id") else None
+            orig = es.get("name") if es and es.get("name") else ""
+            err = pal._validate_scheme_name_desc(
+                name, desc, exclude_id=exclude_id,
+                force_new_name=True, orig_base_name=orig)
+            if err:
+                out = {"scheme_ok": False, "scheme_error": err}
+                guard = self._scheme_defaults(app_)["scheme_defaults"]["load_guard"]
+                out["scheme_confirm"] = guard
+                return out
+            ok, text = pal._save_scheme_named(name, desc)
+            if not ok:
+                return {"scheme_ok": False,
+                        "scheme_error": text or "Save failed"}
+            # mirror _show_save_or_discard_dialog.on_save: bind editing scheme
+            app_._editing_scheme = {
+                "name": name, "desc": desc,
+                "map_id": app_.current_map_eng, "is_base": False,
+                "battle_mode": app_.scheme_save_mode()}
+            loaded = app_._scheme_load_core(scheme, ask_confirm=lambda: True)
+            return {"scheme_ok": bool(loaded)}
+        need = {"v": False}
+
+        def _ask():
+            need["v"] = True
+            return decision == "discard"
+
+        loaded = app_._scheme_load_core(scheme, ask_confirm=_ask)
+        out = {"scheme_ok": bool(loaded)}
+        if not loaded and need["v"]:
+            out["scheme_confirm"] = \
+                self._scheme_defaults(app_)["scheme_defaults"]["load_guard"]
+        return out
+
     def _paint_moved_delta(self):
         """Slim-дельта РУХУ елемента(ів) — 04.12.2026.
 
@@ -970,6 +1087,7 @@ class Bridge:
                     if pal is None:
                         # web-режим завжди має палітру (install вище)
                         raise RuntimeError("drawing_palette missing")
+                    extra = None
                     if action == "tool":
                         pal._on_toolbar_click(tool_code)
                     elif action == "color":
@@ -1020,9 +1138,23 @@ class Bridge:
                     elif action == "battle_mode":
                         app_.selected_battle_mode.set(str(value))
                         app_._on_battle_mode_changed()
+                    elif action == "scheme_defaults":
+                        extra = bridge._scheme_defaults(app_)
+                    elif action == "scheme_save":
+                        extra = bridge._scheme_save_web(
+                            app_, pal, d.get("value") or {})
+                    elif action == "scheme_new":
+                        extra = bridge._scheme_new_web(
+                            app_, pal, d.get("value") or {})
+                    elif action == "scheme_load":
+                        extra = bridge._scheme_load_web(
+                            app_, pal, d.get("value") or {})
                     else:
                         raise ValueError(f"bad action {action}")
-                    return bridge._paint_payload()
+                    payload = bridge._paint_payload()
+                    if extra:
+                        payload.update(extra)
+                    return payload
 
                 try:
                     payload = bridge.run_on_main(work)

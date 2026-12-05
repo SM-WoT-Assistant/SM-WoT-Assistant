@@ -319,3 +319,57 @@ input[type="range"] { width: 100%; accent-color: var(--acc); cursor: pointer; }
 ::-webkit-scrollbar-track { background: var(--panel2); }
 ::-webkit-scrollbar-thumb { background: #3a4048; border-radius: 5px; }
 ::-webkit-scrollbar-thumb:hover { background: #4a525e; }
+
+/* ================= scheme dialogs (Stage 5a) ================= */
+.mwrap {
+  position: fixed; inset: 0; z-index: 100;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex; align-items: center; justify-content: center;
+}
+.mwrap[hidden] { display: none; }
+.modal {
+  width: 430px; max-width: 92vw;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+  display: flex; flex-direction: column;
+}
+.mhead {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 12px;
+  background: var(--panel3);
+  border-bottom: 1px solid var(--line);
+  color: var(--fg); font-weight: bold; font-size: 12px;
+  border-radius: 6px 6px 0 0;
+  user-select: none;
+}
+.mhead button {
+  background: transparent; border: 0; color: var(--dim);
+  font-family: "FontAwesome"; font-size: 13px; cursor: pointer;
+  padding: 2px 6px;
+}
+.mhead button:hover { color: #ff5555; }
+.mbody { padding: 12px 14px; }
+.mbody label { display: block; color: var(--acc); font-size: 11px; font-weight: bold; margin: 8px 0 4px; }
+.mbody input[type="text"] {
+  width: 100%; box-sizing: border-box;
+  background: #333; color: #fff;
+  border: 1px solid var(--line); border-radius: 3px;
+  padding: 6px 8px; font-size: 13px;
+}
+.mbody input[type="text"]:focus { outline: 1px solid var(--acc); }
+.mbody .mhint { color: var(--dim); font-size: 10px; margin-top: 6px; }
+.mbody .merr { color: #ff5555; font-size: 11px; font-weight: bold; margin-top: 8px; }
+.mfoot {
+  display: flex; justify-content: flex-end; gap: 8px;
+  padding: 10px 14px 14px;
+}
+.mfoot button {
+  border: 0; border-radius: 3px; cursor: pointer;
+  padding: 6px 16px; font-size: 12px; font-weight: bold;
+}
+.mfoot .ok { background: var(--green-bg); color: var(--green-fg); }
+.mfoot .ok:hover { background: #557755; }
+.mfoot .alt { background: #444; color: #aaa; }
+.mfoot .alt:hover { background: #555; }

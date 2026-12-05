@@ -64,16 +64,17 @@ COLORS.forEach((c, i) => {
 $("#colorPrev").style.color = curColor;
 
 /* inert topbar / action buttons announce themselves */
-["btnNew", "btnSave", "btnLoad", "btnCommunity", "btnGear", "btnMin", "btnClose",
+["btnCommunity", "btnGear", "btnMin", "btnClose",
  "btnIdent", "btnIdentEdit", "btnDelete", "btnClear", "btnAll", "btnToken"]
  .forEach(id => {
   const el = document.getElementById(id);
   if (el) el.addEventListener("click", () => setStatus("click: " + (el.textContent || id).trim()));
 });
 
-/* battle-mode radios: highlight + status */
+/* battle-mode radios: highlight + status + scheme list filter (map×mode, #1942) */
 $$('input[name="bmode"]').forEach(r => r.addEventListener("change", () => {
   setStatus("mode: " + r.value);
+  loadSchemes();
 }));
 
 /* keyboard probe (e.code = physical key, #1671) + status */
@@ -145,8 +146,12 @@ async function loadSchemes() {
   const sel = $("#mapSel");
   const mapId = sel.value;
   if (!mapId) return;
-  const js = await jget(`/api/schemes?map_id=${encodeURIComponent(mapId)}`);
+  const mode = currentMode();
+  const js = await jget(`/api/schemes?map_id=${encodeURIComponent(mapId)}` +
+                        `&mode=${encodeURIComponent(mode)}`);
   const ssel = $("#schemeSel");
+  const prev = ssel.value;
+  suppressScheme = true;
   ssel.innerHTML = "";
   if (!js || !js.schemes || !js.schemes.length) {
     const o = document.createElement("option");
@@ -154,18 +159,53 @@ async function loadSchemes() {
     ssel.appendChild(o);
     $("#elCount").textContent = "\u2014";
     $("#schemeInfo").textContent = "scheme: \u2014";
+    suppressScheme = false;
     return;
   }
+  const grp = { user: [], downloaded: [], base: [] };
   js.schemes.forEach(s => {
-    const o = document.createElement("option");
-    o.value = s.drawing_id;
-    o.textContent = `${s.scheme_name}${s.is_base ? " · base" : ""}`;
-    o.dataset.elements = s.elements_count;
-    ssel.appendChild(o);
+    const g = s.is_base ? "base"
+      : ((s.source === "community" || s.source === "group") ? "downloaded" : "user");
+    grp[g].push(s);
   });
-  const first = js.schemes[0];
-  $("#elCount").textContent = first.elements_count != null ? first.elements_count : "\u2014";
-  $("#schemeInfo").textContent = "scheme: " + first.scheme_name;
+  const labels = { user: "My schemes", downloaded: "Downloaded", base: "Base" };
+  ["user", "downloaded", "base"].forEach(key => {
+    const list = grp[key];
+    if (!list.length) return;
+    list.sort((a, b) => String(a.scheme_name || "")
+      .localeCompare(String(b.scheme_name || "")));
+    const og = document.createElement("optgroup");
+    og.label = labels[key];
+    list.forEach(s => {
+      const o = document.createElement("option");
+      o.value = s.drawing_id;
+      o.textContent = (s.is_default ? "\u2605 " : "") +
+                      (s.scheme_name || s.map_name || "");
+      o.dataset.elements = s.elements_count;
+      og.appendChild(o);
+    });
+    ssel.appendChild(og);
+  });
+  /* зберегти вибір: явна назва (після save/new) > попередній id */
+  let picked = false;
+  if (selectName) {
+    for (const o of ssel.options) {
+      if (o.textContent.replace(/^\u2605 /, "") === selectName) {
+        ssel.value = o.value; picked = true; break;
+      }
+    }
+  }
+  if (!picked && prev) {
+    for (const o of ssel.options) {
+      if (o.value === prev) { ssel.value = prev; picked = true; break; }
+    }
+  }
+  suppressScheme = false;
+  lastSchemeId = ssel.value || "";
+  const cur = ssel.selectedOptions[0];
+  $("#elCount").textContent =
+    (cur && cur.dataset.elements != null) ? cur.dataset.elements : "\u2014";
+  $("#schemeInfo").textContent = "scheme: " + (cur ? cur.textContent : "\u2014");
 }
 
 /* SSE events from the bridge (view switches, battle lifecycle) */
@@ -194,6 +234,246 @@ function connectEvents() {
 $("#mapSel").addEventListener("change", () => {
   setStatus("map: " + $("#mapSel").selectedOptions[0]?.textContent);
   loadSchemes();
+});
+
+/* ---------------- scheme management (Stage 5a) ----------------
+   Save / Load / New: логіка — у Python (D2); тут лише збір вводу
+   (модалка) і повторні запити з рішенням (load-guard). */
+let suppressScheme = false;
+let lastSchemeId = "";
+let modalResolve = null;
+
+function currentMode() {
+  const r = $('input[name="bmode"]:checked');
+  return r ? r.value : "Standard";
+}
+
+function closeModal(val) {
+  const w = $("#modalWrap");
+  if (!w || w.hidden) return;
+  w.hidden = true;
+  const r = modalResolve;
+  modalResolve = null;
+  if (r) r(val);
+}
+
+function openModal(opts) {
+  $("#mTitle").textContent = opts.title || "";
+  const body = $("#mBody");
+  body.innerHTML = "";
+  (opts.fields || []).forEach(f => {
+    const lab = document.createElement("label");
+    lab.textContent = f.label;
+    body.appendChild(lab);
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.id = f.id;
+    inp.value = f.value || "";
+    if (f.ph) inp.placeholder = f.ph;
+    body.appendChild(inp);
+  });
+  if (opts.hint) {
+    const h = document.createElement("div");
+    h.className = "mhint";
+    h.textContent = opts.hint;
+    body.appendChild(h);
+  }
+  if (opts.error) {
+    const e = document.createElement("div");
+    e.className = "merr";
+    e.textContent = opts.error;
+    body.appendChild(e);
+  }
+  const foot = $("#mFoot");
+  foot.innerHTML = "";
+  (opts.buttons || []).forEach(b => {
+    const btn = document.createElement("button");
+    btn.textContent = b.label;
+    btn.className = b.cls || "alt";
+    btn.addEventListener("click", () => closeModal(b.value));
+    foot.appendChild(btn);
+  });
+  $("#modalWrap").hidden = false;
+  const first = body.querySelector("input");
+  if (first) { first.focus(); first.select(); }
+  return new Promise(res => { modalResolve = res; });
+}
+
+function paintApi(action, value) {
+  if (!window.PaintUI) { setStatus("bridge offline"); return Promise.resolve(null); }
+  return window.PaintUI.sendPalette(action, value);
+}
+
+async function schemeDefaults() {
+  const p = await paintApi("scheme_defaults", null);
+  return (p && p.scheme_defaults) || null;
+}
+
+async function askNameDesc(title, defaultName, defDesc, error) {
+  const v = await openModal({
+    title: title,
+    fields: [
+      { id: "mName", label: "Scheme name *", value: defaultName || "" },
+      { id: "mDesc", label: "Description *", value: defDesc || "" },
+    ],
+    hint: "Both fields are required; the name must be unique.",
+    error: error,
+    buttons: [
+      { label: "Cancel", cls: "alt", value: null },
+      { label: "Save", cls: "ok", value: "ok" },
+    ],
+  });
+  if (v !== "ok") return null;
+  return {
+    name: ($("#mName").value || "").trim(),
+    desc: ($("#mDesc").value || "").trim(),
+  };
+}
+
+async function askLoadGuard(defaultName, error) {
+  return openModal({
+    title: "Unsaved drawings",
+    fields: [
+      { id: "mName", label: "Save as (new scheme name) *", value: defaultName || "" },
+      { id: "mDesc", label: "Description *", value: "" },
+    ],
+    hint: "Current drawings are not saved. Save them as a new scheme, " +
+          "discard changes, or cancel loading.",
+    error: error,
+    buttons: [
+      { label: "Cancel", cls: "alt", value: "cancel" },
+      { label: "Don't save", cls: "alt", value: "discard" },
+      { label: "Save", cls: "ok", value: "save" },
+    ],
+  });
+}
+
+async function doSave() {
+  const d = await schemeDefaults();
+  if (!d) return;
+  if (!d.save.has_drawings) { setStatus("save: no drawings on this map"); return; }
+  let name = d.save.default_name || "", desc = "", err = null;
+  for (;;) {
+    const vals = await askNameDesc("Save scheme", name, desc, err);
+    if (!vals) return;
+    name = vals.name; desc = vals.desc;
+    if (!name || !desc) { err = "Both fields are required."; continue; }
+    const p = await paintApi("scheme_save", { name: name, desc: desc });
+    if (!p) return;
+    if (p.scheme_ok) {
+      setStatus("saved: " + name);
+      await loadSchemes(name);
+      return;
+    }
+    err = p.scheme_error || "Save failed";
+    if (/no drawings/i.test(err)) { setStatus("save: " + err); return; }
+  }
+}
+
+async function doNew() {
+  const d = await schemeDefaults();
+  if (!d) return;
+  let name = d.new.default_name || "", desc = "", err = null;
+  for (;;) {
+    const vals = await askNameDesc("New scheme", name, desc, err);
+    if (!vals) return;
+    name = vals.name; desc = vals.desc;
+    if (!name || !desc) { err = "Both fields are required."; continue; }
+    const p = await paintApi("scheme_new", { name: name, desc: desc });
+    if (!p) return;
+    if (p.scheme_ok) {
+      setStatus("new scheme: " + name);
+      await loadSchemes(name);
+      return;
+    }
+    err = p.scheme_error || "Failed to save scheme";
+  }
+}
+
+async function doLoad(drawingId) {
+  if (!drawingId) return;
+  const p = await paintApi("scheme_load", { drawing_id: drawingId });
+  if (!p) return;
+  if (p.scheme_ok) {
+    const cur = $("#schemeSel").selectedOptions[0];
+    setStatus("loaded: " + (cur ? cur.textContent : drawingId));
+    lastSchemeId = drawingId;
+    await loadSchemes();
+    return;
+  }
+  if (p.scheme_confirm) {
+    let err = null;
+    for (;;) {
+      const c = await askLoadGuard(p.scheme_confirm.default_name, err);
+      if (!c || c === "cancel") {
+        restoreSchemeSel();
+        setStatus("load cancelled");
+        return;
+      }
+      if (c === "discard") {
+        const p2 = await paintApi("scheme_load",
+          { drawing_id: drawingId, decision: "discard" });
+        if (p2 && p2.scheme_ok) {
+          lastSchemeId = drawingId;
+          setStatus("loaded (changes discarded)");
+        } else {
+          setStatus("load error: " + ((p2 && p2.scheme_error) || "?"));
+          restoreSchemeSel();
+        }
+        await loadSchemes();
+        return;
+      }
+      const nm = ($("#mName").value || "").trim();
+      const ds = ($("#mDesc").value || "").trim();
+      if (!nm || !ds) { err = "Both fields are required."; continue; }
+      const p2 = await paintApi("scheme_load",
+        { drawing_id: drawingId, decision: "save_as", name: nm, desc: ds });
+      if (p2 && p2.scheme_ok) {
+        lastSchemeId = drawingId;
+        setStatus("saved + loaded");
+        await loadSchemes();
+        return;
+      }
+      err = (p2 && p2.scheme_error) || "Save failed";
+      if (p2 && p2.scheme_confirm) { p.scheme_confirm = p2.scheme_confirm; continue; }
+      break;
+    }
+    restoreSchemeSel();
+    return;
+  }
+  restoreSchemeSel();
+  if (p.scheme_error) setStatus("load error: " + p.scheme_error);
+}
+
+function restoreSchemeSel() {
+  const ssel = $("#schemeSel");
+  if (!ssel) return;
+  if (lastSchemeId) {
+    for (const o of ssel.options) {
+      if (o.value === lastSchemeId) { ssel.value = lastSchemeId; return; }
+    }
+  }
+  if (ssel.options.length) ssel.selectedIndex = 0;
+}
+
+$("#schemeSel").addEventListener("change", () => {
+  if (suppressScheme) return;
+  const v = $("#schemeSel").value;
+  if (v) doLoad(v);
+});
+$("#btnSave").addEventListener("click", doSave);
+$("#btnNew").addEventListener("click", doNew);
+$("#btnLoad").addEventListener("click", () => {
+  const v = $("#schemeSel").value;
+  if (v) doLoad(v);
+});
+$("#mClose").addEventListener("click", () => closeModal(null));
+$("#modalWrap").addEventListener("keydown", e => {
+  if (e.key === "Escape") { e.preventDefault(); closeModal(null); }
+  else if (e.key === "Enter") {
+    const ok = $("#mFoot .ok");
+    if (ok) { e.preventDefault(); ok.click(); }
+  }
 });
 
 /* boot */
