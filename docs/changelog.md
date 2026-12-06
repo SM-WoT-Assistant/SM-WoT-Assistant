@@ -4,6 +4,18 @@
 
 ## 05.12.2026
 
+- **Етап 5a: UI E2E на реальній сторінці + фікс `loadSchemes(selectName)`.**
+  Розширено гейт: крім HTTP-секції, pywebview-shell керує справжньою
+  сторінкою (кліки btnSave/btnNew, заповнення модалки, вибір схеми,
+  Don't save / Save as, Esc) → **68/68**. Цим тестом знайдено реальний баг
+  у закоміченій версії: сигнатура `loadSchemes()` втратила параметр
+  `selectName`, а тіло його використовувало → ReferenceError назавжди
+  лишав `suppressScheme=true` → зміна схеми в комбобоксі МОВЧКИ
+  ігнорувалась. Виправлено: параметр повернуто + `try/finally` навколо
+  перебудови списку (виняток більше не заклинить guard). Скрін модалки
+  SAVE: `%TEMP%\opencode\stage5a_save_modal.png`. Регресії після фіксу:
+  4b 112/112, 2 65/65, 4a PASS, coords 14/14.
+
 - **Етап 5a веб-UI: SAVE / LOAD / NEW схем на topbar (real behavior, не заглушки).**
   Tk-логіка винесена в ядра БЕЗ зміни поведінки: `_validate_scheme_name_desc`
   (обидва поля; ім'я унікальне user-wide крім `exclude_id`; base no-overwrite),

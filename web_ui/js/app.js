@@ -142,7 +142,7 @@ async function loadMaps() {
   });
 }
 
-async function loadSchemes() {
+async function loadSchemes(selectName) {
   const sel = $("#mapSel");
   const mapId = sel.value;
   if (!mapId) return;
@@ -152,60 +152,65 @@ async function loadSchemes() {
   const ssel = $("#schemeSel");
   const prev = ssel.value;
   suppressScheme = true;
-  ssel.innerHTML = "";
-  if (!js || !js.schemes || !js.schemes.length) {
-    const o = document.createElement("option");
-    o.textContent = "\u2014";
-    ssel.appendChild(o);
-    $("#elCount").textContent = "\u2014";
-    $("#schemeInfo").textContent = "scheme: \u2014";
-    suppressScheme = false;
-    return;
-  }
-  const grp = { user: [], downloaded: [], base: [] };
-  js.schemes.forEach(s => {
-    const g = s.is_base ? "base"
-      : ((s.source === "community" || s.source === "group") ? "downloaded" : "user");
-    grp[g].push(s);
-  });
-  const labels = { user: "My schemes", downloaded: "Downloaded", base: "Base" };
-  ["user", "downloaded", "base"].forEach(key => {
-    const list = grp[key];
-    if (!list.length) return;
-    list.sort((a, b) => String(a.scheme_name || "")
-      .localeCompare(String(b.scheme_name || "")));
-    const og = document.createElement("optgroup");
-    og.label = labels[key];
-    list.forEach(s => {
+  try {
+    ssel.innerHTML = "";
+    if (!js || !js.schemes || !js.schemes.length) {
       const o = document.createElement("option");
-      o.value = s.drawing_id;
-      o.textContent = (s.is_default ? "\u2605 " : "") +
-                      (s.scheme_name || s.map_name || "");
-      o.dataset.elements = s.elements_count;
-      og.appendChild(o);
+      o.textContent = "\u2014";
+      ssel.appendChild(o);
+      $("#elCount").textContent = "\u2014";
+      $("#schemeInfo").textContent = "scheme: \u2014";
+      return;
+    }
+    const grp = { user: [], downloaded: [], base: [] };
+    js.schemes.forEach(s => {
+      const g = s.is_base ? "base"
+        : ((s.source === "community" || s.source === "group") ? "downloaded" : "user");
+      grp[g].push(s);
     });
-    ssel.appendChild(og);
-  });
-  /* зберегти вибір: явна назва (після save/new) > попередній id */
-  let picked = false;
-  if (selectName) {
-    for (const o of ssel.options) {
-      if (o.textContent.replace(/^\u2605 /, "") === selectName) {
-        ssel.value = o.value; picked = true; break;
+    const labels = { user: "My schemes", downloaded: "Downloaded", base: "Base" };
+    ["user", "downloaded", "base"].forEach(key => {
+      const list = grp[key];
+      if (!list.length) return;
+      list.sort((a, b) => String(a.scheme_name || "")
+        .localeCompare(String(b.scheme_name || "")));
+      const og = document.createElement("optgroup");
+      og.label = labels[key];
+      list.forEach(s => {
+        const o = document.createElement("option");
+        o.value = s.drawing_id;
+        o.textContent = (s.is_default ? "\u2605 " : "") +
+                        (s.scheme_name || s.map_name || "");
+        o.dataset.elements = s.elements_count;
+        og.appendChild(o);
+      });
+      ssel.appendChild(og);
+    });
+    /* зберегти вибір: явна назва (після save/new) > попередній id */
+    let picked = false;
+    if (selectName) {
+      for (const o of ssel.options) {
+        if (o.textContent.replace(/^\u2605 /, "") === selectName) {
+          ssel.value = o.value; picked = true; break;
+        }
       }
     }
-  }
-  if (!picked && prev) {
-    for (const o of ssel.options) {
-      if (o.value === prev) { ssel.value = prev; picked = true; break; }
+    if (!picked && prev) {
+      for (const o of ssel.options) {
+        if (o.value === prev) { ssel.value = prev; picked = true; break; }
+      }
     }
+    lastSchemeId = ssel.value || "";
+    const cur = ssel.selectedOptions[0];
+    $("#elCount").textContent =
+      (cur && cur.dataset.elements != null) ? cur.dataset.elements : "\u2014";
+    $("#schemeInfo").textContent = "scheme: " + (cur ? cur.textContent : "\u2014");
+  } finally {
+    /* завжди знімаємо guard: виняток усередині не має назавжди глушити
+       обробник зміни схеми (баг 04.12/05.12.2026: ReferenceError →
+       suppressScheme=true назавжди → вибір схеми ігнорувався) */
+    suppressScheme = false;
   }
-  suppressScheme = false;
-  lastSchemeId = ssel.value || "";
-  const cur = ssel.selectedOptions[0];
-  $("#elCount").textContent =
-    (cur && cur.dataset.elements != null) ? cur.dataset.elements : "\u2014";
-  $("#schemeInfo").textContent = "scheme: " + (cur ? cur.textContent : "\u2014");
 }
 
 /* SSE events from the bridge (view switches, battle lifecycle) */
