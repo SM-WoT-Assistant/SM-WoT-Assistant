@@ -234,6 +234,15 @@ window.__e2e_sch = { done: false, steps: [] };
       if (ms && ms.options.length && ss && ss.options.length) break;
       await sleep(500);
     }
+    /* чекаємо SSE "view" (finish_startup_splash -> show_view): це означає,
+       що Tk-splash завершився і не перекриє скрін/модалку */
+    try {
+      var esv = new EventSource("/events");
+      esv.addEventListener("view", function () { S.view_seen = true; });
+    } catch (e) {}
+    for (var vw = 0; vw < 120 && !S.view_seen; vw++) { await sleep(500); }
+    await sleep(1500);
+    log("view_seen", !!S.view_seen);
     if (!window.PaintUI) { log("paintui", false); S.done = true; return; }
     log("boot", {
       maps: el("mapSel").options.length,
@@ -372,6 +381,11 @@ def shot(win_title, path):
         hwnd = u32.FindWindowW(None, win_title)
         if not hwnd:
             return False
+        # CopyFromScreen знімає екран: чуже вікно поверх шелла зіпсувало б
+        # кадр — піднімаємо наше вікно перед знімком
+        u32.ShowWindow(hwnd, 9)          # SW_RESTORE
+        u32.SetForegroundWindow(hwnd)
+        time.sleep(0.8)
         r = wintypes.RECT()
         u32.GetWindowRect(hwnd, ctypes.byref(r))
         img = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom))
