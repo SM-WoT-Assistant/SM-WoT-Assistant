@@ -4,6 +4,22 @@
 
 ## 05.12.2026
 
+- **Етап 5b веб-UI: IMPORT / EXPORT схем.**
+  Ядра `tactics_manager`: `build_export_current` / `build_export_all`
+  (ті самі JSON-структури), `parse_import_unified` (тип single/all_maps,
+  лічильники src/dst, помилки формату — без мутацій), `apply_import_unified`
+  (replace/merge). Tk-функції export/import переведені на ядра — діалоги,
+  тексти й семантика Replace/Merge ідентичні, координати не трансформуються.
+  Bridge: `GET /api/tactics/export_current|export_all` (`{filename, data}`),
+  `POST /api/tactics/import` (прев'ю → decision replace|merge|cancel;
+  застосування = save_drawings+redraw + paint-payload). UI: секція
+  «Import / Export» у палітрі (IMPORT JSON → прев'ю-модалка Cancel/Merge/
+  Replace; EXPORT CURRENT/ALL → браузерний download через Blob).
+  Гейт: **test_tactics_import_export.py 53/53** (API+UI E2E: File через
+  DataTransfer → модалка → Merge → +1; експорти ≡ live-стан; replace/merge/
+  cancel; mismatch; битий формат; D3). Регресії: 5a 68/68, 4b 112/112,
+  2 65/65, 4a PASS, coords 14/14.
+
 - **Етап 5a: UI E2E на реальній сторінці + фікс `loadSchemes(selectName)`.**
   Розширено гейт: крім HTTP-секції, pywebview-shell керує справжньою
   сторінкою (кліки btnSave/btnNew, заповнення модалки, вибір схеми,

@@ -28,9 +28,125 @@ def _choice_dialog(parent, title, text, _t=None):
     parent.wait_window(dlg)
     return result
 
+def build_export_current(map_id, map_name, drawings):
+    """Single-map export payload (same structure as the Tk exporter).
+
+    Returns None when there is nothing to export.
+    """
+    if not map_id or map_id not in drawings or not drawings[map_id]:
+        return None
+    return {
+        "map_id": map_id,
+        "map_name": map_name,
+        "title": "",
+        "comment": "",
+        "drawings": drawings[map_id],
+    }
+
+
+def build_export_all(drawings):
+    """All-maps export payload (same structure as the Tk exporter).
+
+    Returns None when there are no drawings at all.
+    """
+    if not drawings:
+        return None
+    from datetime import datetime
+    import config
+    count = sum(len(v) for v in drawings.values())
+    return {
+        "type": "all_maps",
+        "app": "SM WoT Assistant",
+        "version": config.load_version(),
+        "export_date": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "total_maps": len(drawings),
+        "total_drawings": count,
+        "drawings": dict(drawings),
+        "map_names": {k: config.MAP_NAMES_EN.get(k, k) for k in drawings},
+    }
+
+
+def parse_import_unified(data, current_map_id, drawings, _t=None):
+    """Parse a unified import payload WITHOUT mutating anything.
+
+    Returns {"ok": False, "error": text} or a preview dict:
+      {"ok": True, "kind": "all", "src", "src_maps", "src_items",
+       "dst_maps", "dst_items", "info"}
+      {"ok": True, "kind": "single", "drawings", "map_id", "map_name"}
+    """
+    _t = _t or (lambda k, d: d)
+    if not isinstance(data, dict):
+        return {"ok": False,
+                "error": _t('unified_error_format', 'Invalid file format')}
+
+    is_all_maps = data.get("type") == "all_maps" or \
+                  ("drawings" in data and isinstance(data["drawings"], dict))
+    if is_all_maps:
+        src = data.get("drawings", data)
+        if not isinstance(src, dict):
+            src = {}
+        src_maps = len(src)
+        src_items = sum(len(v) for v in src.values() if isinstance(v, list))
+        dst_maps = len(drawings)
+        dst_items = sum(len(v) for v in drawings.values() if isinstance(v, list))
+        info = _t('import_all_info',
+                  "File: {src_m} maps ({src_o} items)\n"
+                  "Current: {dst_m} maps ({dst_o} items)").format(
+                      src_m=src_maps, src_o=src_items,
+                      dst_m=dst_maps, dst_o=dst_items)
+        return {"ok": True, "kind": "all", "src": src,
+                "src_maps": src_maps, "src_items": src_items,
+                "dst_maps": dst_maps, "dst_items": dst_items,
+                "info": info}
+
+    if "drawings" not in data or not isinstance(data["drawings"], list):
+        return {"ok": False,
+                "error": _t('unified_single_format_error',
+                            'Invalid format:\nexpected array of drawings')}
+    return {"ok": True, "kind": "single",
+            "drawings": data["drawings"],
+            "map_id": data.get("map_id"),
+            "map_name": data.get("map_name", data.get("map_id"))}
+
+
+def apply_import_unified(parsed, drawings, current_map_id, replace):
+    """Apply a parse_import_unified result (replace=True -> replace all).
+
+    Returns (ok, result); result carries counts for the caller's message.
+    """
+    if not parsed.get("ok"):
+        return False, {"error": parsed.get("error") or "Invalid file format"}
+    if parsed.get("kind") == "all":
+        src = parsed.get("src") or {}
+        if replace:
+            drawings.clear()
+            drawings.update(src)
+        else:
+            for map_id, items in src.items():
+                if map_id not in drawings:
+                    drawings[map_id] = []
+                if isinstance(items, list):
+                    drawings[map_id].extend(items)
+        new_total = sum(len(v) for v in drawings.values()
+                        if isinstance(v, list))
+        return True, {"kind": "all",
+                      "src_maps": parsed.get("src_maps", 0),
+                      "total": new_total}
+    if current_map_id not in drawings:
+        drawings[current_map_id] = []
+    items = parsed.get("drawings") or []
+    if replace:
+        drawings[current_map_id] = items
+    else:
+        drawings[current_map_id].extend(items)
+    return True, {"kind": "single", "map_id": current_map_id,
+                  "items": len(items)}
+
+
 def export_tactic(parent, map_id, map_name, drawings, _t=None):
     _t = _t or (lambda k, d: d)
-    if not map_id or map_id not in drawings or not drawings[map_id]:
+    data = build_export_current(map_id, map_name, drawings)
+    if data is None:
         dialog_utils.dark_messagebox(parent, _t('export_no_drawings', 'Export'), _t('export_no_drawings', 'No drawings'))
         return
 
@@ -43,19 +159,13 @@ def export_tactic(parent, map_id, map_name, drawings, _t=None):
     )
 
     if file_path:
-        data = {
-            "map_id": map_id,
-            "map_name": map_name,
-            "title": "",
-            "comment": "",
-            "drawings": drawings[map_id]
-        }
         try:
             with open(file_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=4, ensure_ascii=False)
             dialog_utils.dark_messagebox(parent, _t('export_success', 'Export'), _t('export_success', 'Exported!'))
         except Exception as e:
             dialog_utils.dark_messagebox(parent, _t('export_save_error', 'Error'), _t('export_save_error', 'Save failed: {error}').format(error=e), is_error=True)
+
 
 def import_tactic(parent, current_map_id, current_map_name, drawings, on_success, _t=None):
     _t = _t or (lambda k, d: d)
@@ -473,12 +583,12 @@ def migrate_tactik_folder():
 
 def export_all_tactics(parent, drawings, map_names=None, _t=None):
     _t = _t or (lambda k, d: d)
-    if not drawings:
+    export_data = build_export_all(drawings)
+    if export_data is None:
         dialog_utils.dark_messagebox(parent, _t('export_no_drawings', 'Export'), _t('export_no_drawings', 'No drawings'))
         return
-
-    from datetime import datetime
-    import config
+    if map_names is not None:
+        export_data["map_names"] = map_names
 
     file_path = filedialog.asksaveasfilename(
         parent=parent,
@@ -490,17 +600,7 @@ def export_all_tactics(parent, drawings, map_names=None, _t=None):
     if not file_path:
         return
 
-    count = sum(len(v) for v in drawings.values())
-    export_data = {
-        "type": "all_maps",
-        "app": "SM WoT Assistant",
-        "version": config.load_version(),
-        "export_date": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "total_maps": len(drawings),
-        "total_drawings": count,
-        "drawings": dict(drawings),
-        "map_names": {k: config.MAP_NAMES_EN.get(k, k) for k in drawings} if map_names is None else map_names,
-    }
+    count = export_data["total_drawings"]
     try:
         with open(file_path, "w", encoding="utf-8") as f:
             json.dump(export_data, f, indent=2, ensure_ascii=False)
@@ -577,54 +677,31 @@ def import_unified(parent, current_map_id, current_map_name, drawings, on_succes
         with open(file_path, "r", encoding="utf-8") as f:
             data = json.load(f)
 
-        if not isinstance(data, dict):
-            dialog_utils.dark_messagebox(parent, _t('unified_error_format', 'Error'), _t('unified_error_format', 'Invalid file format'), is_error=True)
+        parsed = parse_import_unified(data, current_map_id, drawings, _t=_t)
+        if not parsed.get("ok"):
+            dialog_utils.dark_messagebox(parent, _t('unified_error_format', 'Error'),
+                                         parsed.get("error") or "Invalid file format",
+                                         is_error=True)
             return
 
-        # Detect all_maps type: has "type":"all_maps" OR "drawings" is a dict
-        is_all_maps = data.get("type") == "all_maps" or \
-                      ("drawings" in data and isinstance(data["drawings"], dict))
-
-        if is_all_maps:
-            src = data.get("drawings", data)
-            if not isinstance(src, dict):
-                src = {}
-            src_maps = len(src)
-            src_items = sum(len(v) for v in src.values() if isinstance(v, list))
-            dst_maps = len(drawings)
-            dst_items = sum(len(v) for v in drawings.values() if isinstance(v, list))
-
-            info = _t('import_all_info', "File: {src_m} maps ({src_o} items)\nCurrent: {dst_m} maps ({dst_o} items)").format(src_m=src_maps, src_o=src_items, dst_m=dst_maps, dst_o=dst_items)
+        if parsed["kind"] == "all":
+            info = parsed["info"]
             choice = _choice_dialog(parent, _t('import_all_choice_msg', 'Import'),
                 info + "\n\n" + _t('import_all_choice_msg', 'Replace all or merge?'), _t=_t)
             if choice is None:
                 return
-
-            if choice:
-                drawings.clear()
-                drawings.update(src)
-            else:
-                for map_id, items in src.items():
-                    if map_id not in drawings:
-                        drawings[map_id] = []
-                    if isinstance(items, list):
-                        drawings[map_id].extend(items)
-
-            on_success()
-            new_total = sum(len(v) for v in drawings.values() if isinstance(v, list))
-            dialog_utils.dark_messagebox(parent, _t('import_all_success', 'Import'),
-                _t('import_all_success', 'Imported {src_m} maps.\nTotal: {total} items.').format(src_m=src_maps, total=new_total))
-        else:
-            # Single-map import
-            if "drawings" not in data or not isinstance(data["drawings"], list):
-                dialog_utils.dark_messagebox(parent, _t('unified_single_format_error', 'Error'),
-                    _t('unified_single_format_error', 'Invalid format:\nexpected array of drawings'),
-                    is_error=True)
+            ok, result = apply_import_unified(parsed, drawings, current_map_id, choice)
+            if not ok:
                 return
-
-            import_map_id = data.get("map_id")
+            on_success()
+            dialog_utils.dark_messagebox(parent, _t('import_all_success', 'Import'),
+                _t('import_all_success', 'Imported {src_m} maps.\nTotal: {total} items.').format(
+                    src_m=result["src_maps"], total=result["total"]))
+        else:
+            import_map_id = parsed.get("map_id")
             if import_map_id and import_map_id != current_map_id:
-                msg = _t('import_warning_msg', "Created for '{src}'.\nImport to '{dst}'?").format(src=data.get('map_name', import_map_id), dst=current_map_name)
+                msg = _t('import_warning_msg', "Created for '{src}'.\nImport to '{dst}'?").format(
+                    src=parsed.get("map_name"), dst=current_map_name)
                 if not dialog_utils.dark_confirmbox(parent, _t('import_warning_title', 'Map mismatch'), msg, yes_text=_t('btn_yes', 'Yes'), no_text=_t('btn_no', 'No')):
                     return
 
@@ -633,16 +710,12 @@ def import_unified(parent, current_map_id, current_map_name, drawings, on_succes
             if choice is None:
                 return
 
-            if current_map_id not in drawings:
-                drawings[current_map_id] = []
-
-            if choice:
-                drawings[current_map_id] = data["drawings"]
-            else:
-                drawings[current_map_id].extend(data["drawings"])
-
+            ok, _result = apply_import_unified(parsed, drawings, current_map_id, choice)
+            if not ok:
+                return
             on_success()
             dialog_utils.dark_messagebox(parent, _t('import_success', 'Import'), _t('import_success', 'Imported!'))
 
     except Exception as e:
         dialog_utils.dark_messagebox(parent, _t('import_read_error', 'Error'), _t('import_read_error', 'Read failed: {error}').format(error=e), is_error=True)
+

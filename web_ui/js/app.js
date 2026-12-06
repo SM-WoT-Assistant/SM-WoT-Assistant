@@ -481,6 +481,107 @@ $("#modalWrap").addEventListener("keydown", e => {
   }
 });
 
+/* ---------------- import / export (Stage 5b) ----------------
+   Дані будуються в Python (tactics_manager cores); браузер лише
+   віддає файл на download і надсилає вибраний JSON у bridge. */
+async function doExport(all) {
+  const url = all ? "/api/tactics/export_all"
+    : ("/api/tactics/export_current?map_id=" +
+       encodeURIComponent($("#mapSel").value || ""));
+  try {
+    const r = await fetch(url);
+    if (!r.ok) {
+      setStatus("export: " + (r.status === 404
+        ? "no drawings on this map" : "error " + r.status));
+      return;
+    }
+    const j = await r.json();
+    const blob = new Blob([JSON.stringify(j.data, null, 2)],
+                          { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = j.filename || "tactics.json";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () {
+      try { URL.revokeObjectURL(a.href); } catch (_) {}
+      if (a.parentNode) a.parentNode.removeChild(a);
+    }, 1500);
+    setStatus("exported: " + a.download);
+  } catch (_) { setStatus("export: bridge error"); }
+}
+
+async function postImport(content, decision) {
+  try {
+    const r = await fetch("/api/tactics/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: content, decision: decision || "" }),
+    });
+    return await r.json();
+  } catch (_) { return null; }
+}
+
+function importInfoText(pv) {
+  if (pv.kind === "all") {
+    return (pv.info || "") + "\n\n" + (pv.choice_msg || "");
+  }
+  let t = "";
+  if (pv.mismatch) {
+    t += "Created for '" + (pv.src_map_name || pv.src_map_id || "?") +
+         "'. Import to '" + (pv.dst_map || "?") + "'?\n\n";
+  }
+  t += "Items: " + (pv.items != null ? pv.items : "?") + ". " +
+       (pv.choice_msg || "");
+  return t;
+}
+
+async function onImportFile() {
+  const f = $("#impFile").files[0];
+  if (!f) return;
+  const text = await f.text();
+  $("#impFile").value = "";
+  const p = await postImport(text, "");
+  if (!p) { setStatus("import: bridge error"); return; }
+  if (p.elements && window.PaintUI) window.PaintUI.applyPaint(p);
+  if (!p.import_preview) {
+    setStatus("import error: " + (p.import_error || "unknown"));
+    return;
+  }
+  const pv = p.import_preview;
+  const choice = await openModal({
+    title: "Import drawings",
+    fields: [],
+    hint: importInfoText(pv),
+    buttons: [
+      { label: "Cancel", cls: "alt", value: "cancel" },
+      { label: "Merge", cls: "alt", value: "merge" },
+      { label: "Replace", cls: "ok", value: "replace" },
+    ],
+  });
+  if (!choice || choice === "cancel") { setStatus("import cancelled"); return; }
+  const p2 = await postImport(text, choice);
+  if (!p2) { setStatus("import: bridge error"); return; }
+  if (p2.elements && window.PaintUI) window.PaintUI.applyPaint(p2);
+  if (p2.import_ok) {
+    const res = p2.import_result || {};
+    if (res.kind === "all") {
+      setStatus("imported " + res.src_maps + " maps (total " +
+                res.total + " items)");
+    } else {
+      setStatus("imported " + res.items + " items");
+    }
+    await loadSchemes();
+  } else {
+    setStatus("import error: " + (p2.import_error || "unknown"));
+  }
+}
+
+$("#btnImport").addEventListener("click", () => $("#impFile").click());
+$("#impFile").addEventListener("change", onImportFile);
+$("#btnExport").addEventListener("click", () => doExport(false));
+$("#btnExportAll").addEventListener("click", () => doExport(true));
+
 /* boot */
 (async () => {
   await loadState();

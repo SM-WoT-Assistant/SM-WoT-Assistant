@@ -912,6 +912,120 @@ class Bridge:
                 out.append(item)
             return jsonify({"count": len(out), "schemes": out})
 
+        # /api/tactics/export_current --------------------------------------
+        @flask_app.get("/api/tactics/export_current")
+        def api_tactics_export_current():
+            map_id = (request.args.get("map_id", "")
+                      or getattr(bridge.app, "current_map_eng", None))
+
+            def work():
+                import tactics_manager
+                app_ = bridge.app
+                name = app_.translate_map_name(map_id) if map_id else ""
+                data = tactics_manager.build_export_current(
+                    map_id, name, app_.painter.drawings)
+                return {"map_id": map_id, "map_name": name, "data": data}
+
+            try:
+                r = bridge.run_on_main(work)
+            except Exception as e:
+                return jsonify({"error": str(e)}), 503
+            if r["data"] is None:
+                return jsonify({"error": "no drawings"}), 404
+            safe = re.sub(r'[\\/:*?"<>|]+', "_", r["map_name"] or (map_id or "map"))
+            safe = (safe or "map")[:60]
+            return jsonify({"filename": safe + ".json", "data": r["data"]})
+
+        # /api/tactics/export_all ------------------------------------------
+        @flask_app.get("/api/tactics/export_all")
+        def api_tactics_export_all():
+            def work():
+                import tactics_manager
+                return tactics_manager.build_export_all(
+                    bridge.app.painter.drawings)
+
+            try:
+                data = bridge.run_on_main(work)
+            except Exception as e:
+                return jsonify({"error": str(e)}), 503
+            if data is None:
+                return jsonify({"error": "no drawings"}), 404
+            return jsonify({"filename": "all_maps.json", "data": data})
+
+        # /api/tactics/import ----------------------------------------------
+        @flask_app.post("/api/tactics/import")
+        def api_tactics_import():
+            d = request.get_json(silent=True) or {}
+            content = d.get("content")
+            decision = str(d.get("decision") or "")
+            if not isinstance(content, str) or not content.strip():
+                return jsonify({"import_ok": False,
+                                "import_error": "empty file"})
+            try:
+                payload_in = json.loads(content)
+            except ValueError as e:
+                return jsonify({"import_ok": False,
+                                "import_error": "invalid JSON: %s" % e})
+            if decision == "cancel":
+                return jsonify({"import_ok": False,
+                                "import_cancelled": True})
+            with bridge._paint_lock:
+                def work():
+                    import tactics_manager
+                    app_ = bridge.app
+                    map_id = getattr(app_, "current_map_eng", None)
+                    map_name = (app_.translate_map_name(map_id)
+                                if map_id else "")
+                    parsed = tactics_manager.parse_import_unified(
+                        payload_in, map_id, app_.painter.drawings)
+                    if not parsed.get("ok"):
+                        out = {"import_ok": False,
+                               "import_error": parsed.get("error")
+                               or "Invalid file format"}
+                    elif decision in ("replace", "merge"):
+                        ok, result = tactics_manager.apply_import_unified(
+                            parsed, app_.painter.drawings, map_id,
+                            decision == "replace")
+                        if ok:
+                            app_.painter.save_drawings()
+                            app_.painter.redraw()
+                        out = {"import_ok": bool(ok),
+                               "import_result": result}
+                    else:
+                        preview = {"kind": parsed["kind"]}
+                        if parsed["kind"] == "all":
+                            preview.update({
+                                "info": parsed["info"],
+                                "src_maps": parsed["src_maps"],
+                                "src_items": parsed["src_items"],
+                                "dst_maps": parsed["dst_maps"],
+                                "dst_items": parsed["dst_items"],
+                                "choice_msg": "Replace all or merge?",
+                                "mismatch": False,
+                            })
+                        else:
+                            preview.update({
+                                "src_map_id": parsed.get("map_id"),
+                                "src_map_name": parsed.get("map_name"),
+                                "dst_map": map_name or (map_id or ""),
+                                "items": len(parsed.get("drawings") or []),
+                                "choice_msg": "Replace or merge?",
+                                "mismatch": bool(
+                                    parsed.get("map_id")
+                                    and parsed.get("map_id") != map_id),
+                            })
+                        out = {"import_ok": False,
+                               "import_preview": preview}
+                    payload = bridge._paint_payload()
+                    payload.update(out)
+                    return payload
+
+                try:
+                    payload = bridge.run_on_main(work)
+                except Exception as e:
+                    return jsonify({"import_error": str(e)}), 503
+            return jsonify(payload)
+
         # /api/paint/display_list?map_id= ----------------------------------
         @flask_app.get("/api/paint/display_list")
         def api_display_list():

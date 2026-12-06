@@ -351,15 +351,14 @@ input[type="range"] { width: 100%; accent-color: var(--acc); cursor: pointer; }
 }
 .mhead button:hover { color: #ff5555; }
 .mbody { padding: 12px 14px; }
-.mbody label { display: block; color: var(--acc); font-size: 11px; font-weight: bold; margin: 8px 0 4px; }
-.mbody input[type="text"] {
+.mbody label { display: block; color: var(--acc); font-size: 11px; font-weight: bold; margin: 8px 0 4px; }.mbody input[type="text"] {
   width: 100%; box-sizing: border-box;
   background: #333; color: #fff;
   border: 1px solid var(--line); border-radius: 3px;
   padding: 6px 8px; font-size: 13px;
 }
 .mbody input[type="text"]:focus { outline: 1px solid var(--acc); }
-.mbody .mhint { color: var(--dim); font-size: 10px; margin-top: 6px; }
+.mbody .mhint { color: var(--dim); font-size: 10px; margin-top: 6px; white-space: pre-line; }
 .mbody .merr { color: #ff5555; font-size: 11px; font-weight: bold; margin-top: 8px; }
 .mfoot {
   display: flex; justify-content: flex-end; gap: 8px;

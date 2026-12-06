@@ -406,6 +406,28 @@ web_bridge `_apply_endpoint` (undo формату "move", `painter.py` diff=0;
   існуючої логіки).
 - Далі: 5b import/export, 5c community download, 5d base/groups/publish.
 
+**5b (виконано 05.12.2026) — IMPORT / EXPORT схем.**
+- **Ядра (поведінка Tk без змін):** `tactics_manager.build_export_current` /
+  `build_export_all` (ті самі JSON-структури), `parse_import_unified`
+  (тип single/all_maps + лічильники src/dst + помилки формату, БЕЗ мутацій),
+  `apply_import_unified(parsed, drawings, map_id, replace)`; Tk `export_tactic` /
+  `export_all_tactics` / `import_unified` тепер викликають ці ядра (діалоги,
+  тексти, Replace/Merge-семантика — ідентичні; coords НЕ трансформуються).
+- **Bridge:** `GET /api/tactics/export_current|export_all` → `{filename, data}`;
+  `POST /api/tactics/import` `{content, decision}` → прев'ю
+  (`import_preview`: kind/лічильники/mismatch) або застосування
+  (`replace|merge`, `import_result`), `cancel` → no-op; застосування робить
+  save_drawings+redraw і повертає paint-payload.
+- **UI:** секція «Import / Export» у палітрі: IMPORT JSON (прихований
+  `<input type=file>` → прев'ю-модалка Cancel/Merge/Replace), EXPORT CURRENT /
+  EXPORT ALL (браузерний download через Blob; імена файлів серверні).
+- **Гейт:** `test_tactics_import_export.py` **53/53** (API: експорти ≡ live-стан,
+  preview без запису, replace/merge/cancel, single+mismatch, битий JSON/формат,
+  404; UI E2E: File через DataTransfer → модалка → Merge → +1 елемент,
+  export-статуси; D3 sha). Регресії: 5a 68/68, 4b 112/112, 2 65/65, 4a PASS,
+  coords 14/14.
+- Далі: 5c community download, 5d base/groups/publish.
+
 ### Етап 6 — SETUP view (`stats_ai.py`)
 Плиткова сітка, фільтри tier/class/nation, пошук із debounce 500ms, популярні танки tier 8–11, детальна картка з TTH/екіпіруванням/екіпажем; іконки віддає сервер із `extracted_icons/**`.
 
