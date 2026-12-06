@@ -9,6 +9,45 @@ import firebase_groups
 
 FONT_AWE = "FontAwesome"
 
+def build_community_items(public_schemes, groups_schemes, group_names=None):
+    """Merge public + user-group schemes into download-dialog items.
+
+    Same field set as the Tk download dialog (widget-free, used by the web
+    bridge too). group_names maps group id -> display name.
+    """
+    group_names = group_names or {}
+    merged = {}
+    for sid, sdata in (public_schemes or {}).items():
+        d = dict(sdata)
+        d["_source"] = "public"
+        merged[sid] = d
+    for gid, gschemes in (groups_schemes or {}).items():
+        for sid, sdata in (gschemes or {}).items():
+            d = dict(sdata)
+            d["_source"] = gid
+            merged[f"{gid}__{sid}"] = d
+
+    items = []
+    for sid, data in merged.items():
+        map_id = data.get("map_id", "")
+        source = data.get("_source", "public")
+        items.append({
+            "scheme_id": sid,
+            "map_id": map_id,
+            "map_name": data.get("map_name", ""),
+            "author": data.get("author_nickname", ""),
+            "created": (data.get("created_at") or "")[:10],
+            "comment": (data.get("comment_en") or data.get("comment") or "")[:40],
+            "el_count": data.get("element_count", 0),
+            "elements": data.get("elements", []),
+            "source": source,
+            "source_name": group_names.get(source, source),
+            "author_user_id": data.get("author_id", ""),
+        })
+    items.sort(key=lambda x: x.get("created", ""), reverse=True)
+    return items
+
+
 class DrawingPalette(tk.Toplevel):
     def __init__(self, root, painter, app):
         super().__init__(root)
@@ -2616,29 +2655,26 @@ class DrawingPalette(tk.Toplevel):
 
         _do_filter()
 
-    def _handle_download_result(self, item):
-        """Called when user selects a scheme to download. Shows choice dialog."""
+    def apply_download_choice(self, item, choice):
+        """Apply a community-download choice (replace | add | link).
+
+        save_pc is handled by the caller (Tk filedialog / browser download).
+        Returns {"ok": bool, ...}; shared with the web bridge (Stage 5c).
+        """
         painter = self.painter
-        map_id = item["map_id"]
-        elements = item["elements"]
-        if not isinstance(elements, list):
+        map_id = item.get("map_id", "")
+        elements = item.get("elements")
+        # all_maps-схеми несуть dict {drawings: {...}} — не згортати в []
+        # (Tk-версія робила це ДО перевірки is_all_maps і ламала гілку)
+        if not isinstance(elements, (list, dict)):
             elements = []
-
-        import config
         is_all_maps = (map_id == "all_maps")
-        if is_all_maps and isinstance(elements, dict):
-            map_name = "All Maps"
-        else:
-            map_name = config.MAP_NAMES_EN.get(map_id, item.get("map_name", map_id))
-
         source = item.get("source", "public")
         is_group_scheme = (source != "public")
 
-        choice = self._choose_download_action(map_name, is_all_maps, is_group_scheme)
-        if choice is None:
-            return
-
-        if choice == "link" and is_group_scheme:
+        if choice == "link":
+            if not is_group_scheme:
+                return {"ok": False}
             drawing_id = item.get("scheme_id", "")
             if "__" in drawing_id:
                 drawing_id = drawing_id.split("__", 1)[1]
@@ -2655,11 +2691,8 @@ class DrawingPalette(tk.Toplevel):
             painter._group_schemes[drawing_id] = group_scheme
             painter._scheme_downloaded_at[drawing_id] = item.get("updated_at", "")
             self.app._save_group_schemes_to_cache()
-            self._show_custom_message(
-                "Download", f"Scheme linked to group '{item.get('source_name', source)}'.\nIt will auto-sync.")
             painter.redraw()
-            self._refresh_linked_schemes_list()
-            return
+            return {"ok": True, "linked": True, "drawing_id": drawing_id}
 
         if choice == "replace":
             if is_all_maps and isinstance(elements, dict):
@@ -2684,8 +2717,36 @@ class DrawingPalette(tk.Toplevel):
             else:
                 existing = painter.drawings.get(map_id, [])
                 painter.drawings[map_id] = existing + elements
+        else:
+            return {"ok": False}
 
-        elif choice == "save_pc":
+        painter.data_mgr.save_drawings(painter.drawings)
+        painter.redraw()
+        return {"ok": True}
+
+    def _handle_download_result(self, item):
+        """Called when user selects a scheme to download. Shows choice dialog."""
+        painter = self.painter
+        map_id = item["map_id"]
+        elements = item["elements"]
+        if not isinstance(elements, list):
+            elements = []
+
+        import config
+        is_all_maps = (map_id == "all_maps")
+        if is_all_maps and isinstance(elements, dict):
+            map_name = "All Maps"
+        else:
+            map_name = config.MAP_NAMES_EN.get(map_id, item.get("map_name", map_id))
+
+        source = item.get("source", "public")
+        is_group_scheme = (source != "public")
+
+        choice = self._choose_download_action(map_name, is_all_maps, is_group_scheme)
+        if choice is None:
+            return
+
+        if choice == "save_pc":
             import json
             from tkinter import filedialog
             default_name = f"{map_name}_scheme.json"
@@ -2702,8 +2763,12 @@ class DrawingPalette(tk.Toplevel):
                     json.dump(data, f, ensure_ascii=False, indent=2)
             return
 
-        painter.data_mgr.save_drawings(painter.drawings)
-        painter.redraw()
+        result = self.apply_download_choice(item, choice)
+        if result.get("linked"):
+            self._show_custom_message(
+                "Download", f"Scheme linked to group '{item.get('source_name', source)}'.\nIt will auto-sync.")
+            self._refresh_linked_schemes_list()
+
 
     def _choose_download_action(self, map_name, is_all_maps, is_group_scheme=False):
         """Show choice dialog for download action. Returns 'replace', 'add', 'save_pc', 'link' or None."""

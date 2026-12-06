@@ -428,6 +428,32 @@ web_bridge `_apply_endpoint` (undo формату "move", `painter.py` diff=0;
   coords 14/14.
 - Далі: 5c community download, 5d base/groups/publish.
 
+**5c (виконано 05.12.2026) — COMMUNITY DOWNLOAD (кнопка COMMUNITY на topbar).**
+- **Ядра:** `painting_palette.build_community_items(public, groups, names)` —
+  той самий набір полів, що Tk-діалог (map/author/created/comment/el_count/
+  source/source_name; group-ключі `gid__sid`; сортування за created desc);
+  `DrawingPalette.apply_download_choice(item, action)` — `replace` / `add` /
+  `link` (save_pc лишається в Tk через filedialog / у web — браузерний
+  download). Tk `_handle_download_result` викликає це ядро (поведінка та сама).
+  Побічно виправлено латентний Tk-баг: `elements`-dict (all_maps-схеми)
+  згортався в `[]` ДО перевірки `is_all_maps` — тепер dict зберігається.
+- **Bridge:** `GET /api/community/schemes` (метадані БЕЗ elements — список
+  легкий), `POST /api/community/download {scheme_id, action}` — `replace|add`
+  застосовуються на головному потоці + paint-payload; `save_pc` повертає
+  `download_file {filename, data}` (браузерний download). Мережа (requests)
+  виконується у Flask-потоці — Tk не блокується; `_cached_groups` лише читається.
+- **UI:** COMMUNITY → широка модалка: 3 фільтри (map/author/source), список з
+  чекбоксами, лічильник shown/selected; Download → на кожну вибрану схему
+  модалка **Cancel / Save to PC / Add / Replace** (Cancel пропускає лише цю).
+- **Гейт:** `test_community_download.py` **41 PASS / 0 FAIL / 1 SKIP**:
+  офлайн-ядра (merge+fields+sort; apply replace/add/all_maps/link на
+  stub-палітрі), живий HTTP (404/400, D3); живий UI E2E з детермінованими
+  fetch-стабами community-ендпоінтів (модалка, 3 фільтри, чекбокс, choice
+  modal, Add → «downloaded 1»). SKIP: реальний RTDB-download — вузол
+  `schemes` зараз `null` (порожній), тест пропускає цю частину gracefully.
+  Регресії: 5b 53/53, 5a 68/68, 4b 112/112, 2 65/65, 4a PASS, coords 14/14.
+- Далі: 5d base/groups/publish.
+
 ### Етап 6 — SETUP view (`stats_ai.py`)
 Плиткова сітка, фільтри tier/class/nation, пошук із debounce 500ms, популярні танки tier 8–11, детальна картка з TTH/екіпіруванням/екіпажем; іконки віддає сервер із `extracted_icons/**`.
 

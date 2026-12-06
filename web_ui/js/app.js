@@ -64,7 +64,7 @@ COLORS.forEach((c, i) => {
 $("#colorPrev").style.color = curColor;
 
 /* inert topbar / action buttons announce themselves */
-["btnCommunity", "btnGear", "btnMin", "btnClose",
+["btnGear", "btnMin", "btnClose",
  "btnIdent", "btnIdentEdit", "btnDelete", "btnClear", "btnAll", "btnToken"]
  .forEach(id => {
   const el = document.getElementById(id);
@@ -266,6 +266,9 @@ function openModal(opts) {
   $("#mTitle").textContent = opts.title || "";
   const body = $("#mBody");
   body.innerHTML = "";
+  const dlg = document.querySelector("#modalWrap .modal");
+  if (dlg) dlg.classList.toggle("wide", !!opts.wide);
+  if (opts.bodyFn) { try { opts.bodyFn(body); } catch (_) {} }
   (opts.fields || []).forEach(f => {
     const lab = document.createElement("label");
     lab.textContent = f.label;
@@ -484,6 +487,20 @@ $("#modalWrap").addEventListener("keydown", e => {
 /* ---------------- import / export (Stage 5b) ----------------
    Дані будуються в Python (tactics_manager cores); браузер лише
    віддає файл на download і надсилає вибраний JSON у bridge. */
+function downloadBlob(filename, data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)],
+                        { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename || "tactics.json";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function () {
+    try { URL.revokeObjectURL(a.href); } catch (_) {}
+    if (a.parentNode) a.parentNode.removeChild(a);
+  }, 1500);
+}
+
 async function doExport(all) {
   const url = all ? "/api/tactics/export_all"
     : ("/api/tactics/export_current?map_id=" +
@@ -496,18 +513,8 @@ async function doExport(all) {
       return;
     }
     const j = await r.json();
-    const blob = new Blob([JSON.stringify(j.data, null, 2)],
-                          { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = j.filename || "tactics.json";
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(function () {
-      try { URL.revokeObjectURL(a.href); } catch (_) {}
-      if (a.parentNode) a.parentNode.removeChild(a);
-    }, 1500);
-    setStatus("exported: " + a.download);
+    downloadBlob(j.filename, j.data);
+    setStatus("exported: " + (j.filename || "tactics.json"));
   } catch (_) { setStatus("export: bridge error"); }
 }
 
@@ -577,6 +584,139 @@ async function onImportFile() {
   }
 }
 
+/* ---------------- community download (Stage 5c) ----------------
+   Список і застосування — в Python (painting_palette cores); сторінка
+   лише показує фільтри/вибір і повторює download-запити. */
+function mkSelect(allLabel, values) {
+  const s = document.createElement("select");
+  s.className = "sel sm csel";
+  const o = document.createElement("option");
+  o.value = "";
+  o.textContent = allLabel;
+  s.appendChild(o);
+  values.forEach(function (v) {
+    const op = document.createElement("option");
+    op.value = v;
+    op.textContent = v;
+    s.appendChild(op);
+  });
+  return s;
+}
+
+function buildCommunityBody(body, items, selected) {
+  const maps = [...new Set(items.map(i => i.map_name).filter(Boolean))].sort();
+  const authors = [...new Set(items.map(i => i.author).filter(Boolean))].sort();
+  const sources = [...new Set(items.map(i => i.source_name).filter(Boolean))].sort();
+  const f = document.createElement("div");
+  f.className = "mfilter";
+  const sMap = mkSelect("All maps", maps);
+  const sAuth = mkSelect("All authors", authors);
+  const sSrc = mkSelect("All sources", sources);
+  f.appendChild(sMap);
+  f.appendChild(sAuth);
+  f.appendChild(sSrc);
+  body.appendChild(f);
+  const list = document.createElement("div");
+  list.className = "mlist";
+  body.appendChild(list);
+  const count = document.createElement("div");
+  count.className = "mhint";
+  body.appendChild(count);
+  function rebuild() {
+    list.innerHTML = "";
+    let shown = 0;
+    items.forEach(function (it) {
+      if (sMap.value && it.map_name !== sMap.value) return;
+      if (sAuth.value && it.author !== sAuth.value) return;
+      if (sSrc.value && it.source_name !== sSrc.value) return;
+      shown += 1;
+      const row = document.createElement("label");
+      row.className = "mrow";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = selected.has(it.scheme_id);
+      cb.addEventListener("change", function () {
+        if (cb.checked) selected.add(it.scheme_id);
+        else selected.delete(it.scheme_id);
+        count.textContent = "shown: " + shown + " / " + items.length +
+          "; selected: " + selected.size;
+      });
+      const txt = document.createElement("span");
+      txt.textContent = it.map_name + " \u00b7 " + (it.author || "?") +
+        " \u00b7 " + (it.comment || "") + " (" + (it.el_count || 0) + ")";
+      row.appendChild(cb);
+      row.appendChild(txt);
+      list.appendChild(row);
+    });
+    count.textContent = "shown: " + shown + " / " + items.length +
+      "; selected: " + selected.size;
+  }
+  sMap.addEventListener("change", rebuild);
+  sAuth.addEventListener("change", rebuild);
+  sSrc.addEventListener("change", rebuild);
+  rebuild();
+}
+
+async function runCommunityDownloads(items) {
+  let done = 0;
+  for (const it of items) {
+    const action = await openModal({
+      title: "Download scheme",
+      hint: it.map_name + " \u00b7 " + (it.author || "?") +
+            "\n" + (it.comment || "") + "\nElements: " + (it.el_count || 0),
+      buttons: [
+        { label: "Cancel", cls: "alt", value: null },
+        { label: "Save to PC", cls: "alt", value: "save_pc" },
+        { label: "Add", cls: "alt", value: "add" },
+        { label: "Replace", cls: "ok", value: "replace" },
+      ],
+    });
+    if (!action) continue;
+    let r = null;
+    try {
+      const resp = await fetch("/api/community/download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scheme_id: it.scheme_id, action: action }),
+      });
+      r = await resp.json();
+    } catch (_) { r = null; }
+    if (!r) { setStatus("community: bridge error"); continue; }
+    if (r.elements && window.PaintUI) window.PaintUI.applyPaint(r);
+    if (r.download_file) downloadBlob(r.download_file.filename, r.download_file.data);
+    if (r.download_ok) done += 1;
+    else if (r.download_error) setStatus("community: " + r.download_error);
+  }
+  setStatus("community: downloaded " + done + " scheme(s)");
+  if (done) await loadSchemes();
+}
+
+async function openCommunityDialog() {
+  setStatus("community: loading\u2026");
+  let data = null;
+  try {
+    const r = await fetch("/api/community/schemes", { cache: "no-store" });
+    data = r.ok ? await r.json() : null;
+  } catch (_) { data = null; }
+  if (!data) { setStatus("community: bridge error"); return; }
+  const items = data.schemes || [];
+  if (!items.length) { setStatus("community: no schemes"); return; }
+  const selected = new Set();
+  const v = await openModal({
+    title: "Community schemes",
+    wide: true,
+    bodyFn: function (body) { buildCommunityBody(body, items, selected); },
+    buttons: [
+      { label: "Cancel", cls: "alt", value: null },
+      { label: "Download", cls: "ok", value: "dl" },
+    ],
+  });
+  if (v !== "dl") return;
+  if (!selected.size) { setStatus("community: nothing selected"); return; }
+  await runCommunityDownloads(items.filter(s => selected.has(s.scheme_id)));
+}
+
+$("#btnCommunity").addEventListener("click", openCommunityDialog);
 $("#btnImport").addEventListener("click", () => $("#impFile").click());
 $("#impFile").addEventListener("change", onImportFile);
 $("#btnExport").addEventListener("click", () => doExport(false));

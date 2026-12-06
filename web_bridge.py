@@ -713,6 +713,38 @@ class Bridge:
                 self._scheme_defaults(app_)["scheme_defaults"]["load_guard"]
         return out
 
+    def _community_items(self, include_elements=False):
+        """Public + user-group schemes for the web download dialog.
+
+        Stage 5c: fetching (requests) runs in the CALLER thread; only pure
+        data is touched apart from a read-only app._cached_groups lookup.
+        """
+        import firebase_drawings
+        import firebase_groups
+        import painting_palette
+        public = firebase_drawings.get_all_schemes() or {}
+        groups_schemes = {}
+        try:
+            for gid in (firebase_groups.get_user_groups() or []):
+                if gid == firebase_groups.PUBLIC_GROUP_ID:
+                    continue
+                groups_schemes[gid] = firebase_groups.get_group_schemes(gid) or {}
+        except Exception:
+            groups_schemes = {}
+        app_ = self.app
+        group_names = {firebase_groups.PUBLIC_GROUP_ID: "Public"}
+        for gid, ginfo in (getattr(app_, "_cached_groups", {}) or {}).items():
+            if isinstance(ginfo, dict):
+                group_names[gid] = ginfo.get("name", gid)
+            else:
+                group_names[gid] = gid
+        items = painting_palette.build_community_items(
+            public, groups_schemes, group_names)
+        if not include_elements:
+            for it in items:
+                it.pop("elements", None)
+        return items
+
     def _paint_moved_delta(self):
         """Slim-дельта РУХУ елемента(ів) — 04.12.2026.
 
@@ -1024,6 +1056,75 @@ class Bridge:
                     payload = bridge.run_on_main(work)
                 except Exception as e:
                     return jsonify({"import_error": str(e)}), 503
+            return jsonify(payload)
+
+        # /api/community/schemes -------------------------------------------
+        @flask_app.get("/api/community/schemes")
+        def api_community_schemes():
+            try:
+                items = bridge._community_items(include_elements=False)
+            except Exception as e:
+                return jsonify({"error": str(e)}), 503
+            return jsonify({"count": len(items), "schemes": items})
+
+        # /api/community/download ------------------------------------------
+        @flask_app.post("/api/community/download")
+        def api_community_download():
+            d = request.get_json(silent=True) or {}
+            scheme_id = str(d.get("scheme_id") or "")
+            action = str(d.get("action") or "")
+            if action not in ("replace", "add", "save_pc"):
+                return jsonify({"download_ok": False,
+                                "download_error": "bad action"}), 400
+            if not scheme_id:
+                return jsonify({"download_ok": False,
+                                "download_error": "missing scheme_id"}), 400
+            try:
+                items = bridge._community_items(include_elements=True)
+            except Exception as e:
+                return jsonify({"download_ok": False,
+                                "download_error": str(e)}), 503
+            item = next((it for it in items
+                         if it.get("scheme_id") == scheme_id), None)
+            if item is None:
+                return jsonify({"download_ok": False,
+                                "download_error": "unknown scheme"}), 404
+            map_id = item.get("map_id", "")
+            map_name = config.MAP_NAMES_EN.get(
+                map_id, item.get("map_name", map_id))
+            if action == "save_pc":
+                safe = re.sub(r'[\\/:*?"<>|]+', "_",
+                              map_name or map_id or "scheme")
+                data = (item.get("elements", {})
+                        if map_id == "all_maps"
+                        else item.get("elements", []))
+                with bridge._paint_lock:
+                    payload = bridge.run_on_main(bridge._paint_payload)
+                payload.update({
+                    "download_ok": True,
+                    "download_file": {
+                        "filename": (safe or "scheme")[:60] + "_scheme.json",
+                        "data": data,
+                    },
+                })
+                return jsonify(payload)
+            with bridge._paint_lock:
+                def work():
+                    app_ = bridge.app
+                    pal = getattr(app_, "drawing_palette", None)
+                    if pal is None:
+                        raise RuntimeError("drawing_palette missing")
+                    res = pal.apply_download_choice(item, action)
+                    payload = bridge._paint_payload()
+                    payload.update({"download_ok": bool(res.get("ok")),
+                                    "download_linked": bool(res.get("linked"))})
+                    return payload
+
+                try:
+                    payload = bridge.run_on_main(work)
+                except Exception as e:
+                    return jsonify({"download_ok": False,
+                                    "download_error": str(e)}), 503
             return jsonify(payload)
 
         # /api/paint/display_list?map_id= ----------------------------------

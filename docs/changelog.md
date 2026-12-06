@@ -4,6 +4,24 @@
 
 ## 05.12.2026
 
+- **Етап 5c веб-UI: COMMUNITY DOWNLOAD (кнопка COMMUNITY).**
+  Ядра: `painting_palette.build_community_items` (public+group merge, поля як
+  у Tk-діалозі, `gid__sid`, сортування) та
+  `DrawingPalette.apply_download_choice` (replace/add/link); Tk
+  `_handle_download_result` викликає ядро. Побічно виправлено латентний баг:
+  dict `elements` (all_maps-схеми) згортався в `[]` до перевірки все-мап —
+  тепер гілки all_maps працюють. Bridge: `GET /api/community/schemes`
+  (метадані без elements) + `POST /api/community/download`
+  (replace|add|save_pc; save_pc → `download_file` для браузерного download);
+  мережа у Flask-потоці, Tk не блокується. UI: COMMUNITY → широка модалка
+  (фільтри map/author/source, список чекбоксів, лічильники) → Download →
+  на кожну схему Cancel/Save to PC/Add/Replace.
+  Гейт: **test_community_download.py 41 PASS / 0 FAIL / 1 SKIP** (офлайн-ядра
+  replace/add/all_maps/link; живий HTTP 404/400+D3; UI E2E на fetch-стабах:
+  модалка/фільтри/choice/Add). SKIP = реальний RTDB-download, вузол `schemes`
+  зараз порожній. Регресії: 5b 53/53, 5a 68/68, 4b 112/112, 2 65/65,
+  4a PASS, coords 14/14.
+
 - **Етап 5b веб-UI: IMPORT / EXPORT схем.**
   Ядра `tactics_manager`: `build_export_current` / `build_export_all`
   (ті самі JSON-структури), `parse_import_unified` (тип single/all_maps,

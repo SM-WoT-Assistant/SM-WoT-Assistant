@@ -372,3 +372,20 @@ input[type="range"] { width: 100%; accent-color: var(--acc); cursor: pointer; }
 .mfoot .ok:hover { background: #557755; }
 .mfoot .alt { background: #444; color: #aaa; }
 .mfoot .alt:hover { background: #555; }
+
+/* ---- community download dialog (Stage 5c) ---- */
+.modal.wide { width: 640px; }
+.mfilter { display: flex; gap: 6px; margin-bottom: 8px; }
+.mfilter .csel { flex: 1 1 0; min-width: 0; }
+.mlist {
+  max-height: 320px; overflow-y: auto;
+  border: 1px solid var(--line); border-radius: 4px;
+  background: var(--panel2); padding: 4px 6px;
+}
+.mrow {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 11px; color: var(--fg); padding: 3px 2px;
+  cursor: pointer; user-select: none;
+}
+.mrow:hover { background: #252a31; border-radius: 3px; }
+.mrow input { accent-color: #66cc66; margin: 0; }
