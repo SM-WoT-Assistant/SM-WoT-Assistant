@@ -454,6 +454,47 @@ web_bridge `_apply_endpoint` (undo формату "move", `painter.py` diff=0;
   Регресії: 5b 53/53, 5a 68/68, 4b 112/112, 2 65/65, 4a PASS, coords 14/14.
 - Далі: 5d base/groups/publish.
 
+**5d (виконано 07.12.2026) — PUBLISH MAP / PUBLISH ALL (публічна + групова).**
+- **Ядра (поведінка Tk без змін):** `painting_palette.build_public_publish`
+  (гварди: не зареєстровано / немає мапи / немає малюнків; payload
+  map_name з `config.MAP_NAMES_EN`, title=map_name, elements_data=list-копія;
+  all_maps-бандл `{type:"all_maps", drawings, map_names, total_maps,
+  total_elements, version}` — схема all_maps як у Tk),
+  `publish_public_scope(..., wait=False|True, on_done)` — веб-виклик із
+  `wait=True` чекає `on_done` (threading.Event, 30с; `publish_drawing`
+  викликає on_done напряму зі свого потоку — deadlock неможливий), Tk-потік
+  лишається асинхронним; `publish_group_scope` — дзеркало Tk-гілки групи:
+  гварди register/officer/group/map/drawings, create через
+  `publish_to_group`, upsert через `update_group_scheme` для схем, чия map_id
+  вже є в групі; `_group_schemes` оновлюється + `_save_group_schemes_to_cache`;
+  результат `{ok, published, errors, total, mode: created|updated|mixed,
+  error}`; тексти опису (comment/comment_en) з `_translate_comment`.
+  Публічні Tk-обробники лишились у палітрі (не переносились) — ядро
+  використовується лише web-гілкою.
+- **Bridge:** `GET /api/paint/publish_info` (registered, map_id/map_name,
+  count_map/count_all, group {name, role}) + `POST /api/paint/publish
+  {scope: "map"|"all", description}` → 400 bad_scope/desc_required,
+  403 register_first (гвард ДО мережі), далі `{publish_ok, publish_msg,
+  publish_error}`; переклад опису — у Flask-потоці, Tk не блокується;
+  publish_public_scope(wait=True) виконується через run_on_main під
+  `_paint_lock` (камінь на весь час публікації — модалка все одно відкрита).
+- **UI:** секція «Publish» у палітрі (collapsed): PUBLISH MAP / PUBLISH ALL →
+  модалка з textarea опису (обов'язковий; Enter у textarea = перенос рядка,
+  не submit) → Publish → статус `publish: Published!` / мапа помилок
+  (`duplicate description for this map`, `only officer can publish`, ...);
+  помилка публікації закриває модалку (як Tk-повідомлення), порожній опис —
+  ні (валідація на місці). `openModal` отримав хук `onButton` (валідація ДО
+  закриття + під час async-кнопки кнопки disabled).
+- **Гейт:** `test_publish_flow.py` **49 PASS / 0 FAIL / 0 SKIP**:
+  офлайн-ядра (обidва scope, усі гварди, wait=True/False, create/upsert/mixed,
+  network failure), живий HTTP (publish_info поля, 400/403; реальна публікація
+  НЕ робиться — temp APPDATA без identity), живий UI E2E зі fetch-стабами
+  (модалка, порожній опис, успіх, duplicate-помилка, scope=all). Регресії:
+  5c 41/0/1 SKIP, 5b 53/53, 5a 68/68, 4b 112/112, 2 65/65, 4a PASS,
+  coords 14/14.
+- Далі: 5e base-схеми (Make/Restore/Delete base), групи в UI
+  (create/join/manage, invite token), linked schemes hide/show, далі Етап 6.
+
 ### Етап 6 — SETUP view (`stats_ai.py`)
 Плиткова сітка, фільтри tier/class/nation, пошук із debounce 500ms, популярні танки tier 8–11, детальна картка з TTH/екіпіруванням/екіпажем; іконки віддає сервер із `extracted_icons/**`.
 

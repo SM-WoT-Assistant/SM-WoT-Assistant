@@ -2,6 +2,33 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 07.12.2026
+
+- **Етап 5d веб-UI: PUBLISH MAP / PUBLISH ALL (публічна + групова).**
+  Ядра `painting_palette`: `build_public_publish` (гварди register/no_map/
+  no_drawings; payload з `config.MAP_NAMES_EN`; all_maps-бандл тієї ж схеми,
+  що Tk), `publish_public_scope(..., wait=True|False, on_done)` — web чекає
+  on_done через threading.Event (30с; on_done викликається з потоку
+  publish_drawing напряму → без deadlock), Tk-потік лишається асинхронним;
+  `publish_group_scope` — register/officer/group/map/drawings гварди,
+  create через `publish_to_group`, upsert через `update_group_scheme` для схем,
+  чия мапа вже в групі; `_group_schemes` + `_save_group_schemes_to_cache`
+  оновлюються; `mode: created|updated|mixed`. Bridge:
+  `GET /api/paint/publish_info` + `POST /api/paint/publish {scope, description}`
+  (400 bad_scope/desc_required, 403 register_first ДО мережі; переклад опису
+  у Flask-потоці). UI: секція «Publish» у палітрі — модалка з textarea опису
+  (обов'язковий; Enter у textarea = перенос рядка), статуси
+  `publish: Published!` / мапа помилок (`duplicate description for this map`,
+  `only officer can publish`, ...); помилка публікації закриває модалку як Tk,
+  порожній опис — ні. `openModal` отримав хук `onButton` (валідація ДО
+  закриття; async-кнопки disabled під час дії).
+  Гейт: **test_publish_flow.py 49 PASS / 0 FAIL / 0 SKIP** (офлайн-ядра обох
+  scope + всі гварди + wait-режими + create/upsert/mixed + network failure;
+  живий HTTP publish_info/400/403 + D3; живий UI E2E зі стабами: модалка,
+  порожній опис, успіх, duplicate-помилка, scope=all). Регресії: 5c 41/0/1
+  SKIP, 5b 53/53, 5a 68/68, 4b 112/112, 2 65/65, 4a PASS, coords 14/14.
+  `painter.py` diff = 0 (Stage 4b інваріант).
+
 ## 05.12.2026
 
 - **Етап 5c веб-UI: COMMUNITY DOWNLOAD (кнопка COMMUNITY).**

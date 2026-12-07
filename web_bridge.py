@@ -1127,6 +1127,151 @@ class Bridge:
                                     "download_error": str(e)}), 503
             return jsonify(payload)
 
+        # /api/paint/publish_info ------------------------------------------
+        @flask_app.get("/api/paint/publish_info")
+        def api_paint_publish_info():
+            app_ = bridge.app
+
+            def work():
+                import config
+                import firebase_identity
+                p = app_.painter
+                map_id = getattr(app_, "current_map_eng", None)
+                active = getattr(app_, "active_group_id", "public")
+                groups = getattr(app_, "_cached_groups", {}) or {}
+                group = None
+                if active and active != "public":
+                    ginfo = groups.get(active)
+                    if not isinstance(ginfo, dict):
+                        ginfo = {}
+                    group = {
+                        "id": active,
+                        "name": ginfo.get("name", "?"),
+                        "role": ginfo.get("role", ""),
+                    }
+                return {
+                    "registered": bool(firebase_identity.is_registered()),
+                    "map_id": map_id,
+                    "map_name": (config.MAP_NAMES_EN.get(map_id, map_id)
+                                 if map_id else ""),
+                    "count_map": (len(p.drawings.get(map_id) or [])
+                                  if map_id else 0),
+                    "count_all": sum(1 for v in p.drawings.values()
+                                     if isinstance(v, list) and len(v) > 0),
+                    "group": group,
+                }
+
+            with bridge._paint_lock:
+                try:
+                    info = bridge.run_on_main(work)
+                except Exception as e:
+                    return jsonify({"error": str(e)}), 503
+            return jsonify(info)
+
+        # /api/paint/publish  {scope: map|all, description} ----------------
+        @flask_app.post("/api/paint/publish")
+        def api_paint_publish():
+            from painting_palette import (publish_group_scope,
+                                          publish_public_scope)
+            d = request.get_json(silent=True) or {}
+            scope = str(d.get("scope") or "")
+            desc = str(d.get("description") or "").strip()
+            if scope not in ("map", "all"):
+                return jsonify({"publish_ok": False,
+                                "publish_error": "bad_scope"}), 400
+            if not desc:
+                return jsonify({"publish_ok": False,
+                                "publish_error": "desc_required"}), 400
+            app_ = bridge.app
+
+            def plan():
+                import firebase_groups
+                import firebase_identity
+                if not firebase_identity.is_registered():
+                    return "register_first"
+                active = getattr(app_, "active_group_id", "public")
+                if active and active != firebase_groups.PUBLIC_GROUP_ID:
+                    ginfo = (getattr(app_, "_cached_groups", {}) or {}
+                             ).get(active)
+                    if not isinstance(ginfo, dict):
+                        ginfo = {}
+                    if ginfo.get("role", "") != "officer":
+                        return "not_officer"
+                    return "group"
+                return "public"
+
+            with bridge._paint_lock:
+                try:
+                    target = bridge.run_on_main(plan)
+                except Exception as e:
+                    return jsonify({"publish_ok": False,
+                                    "publish_error": str(e)}), 503
+            if target in ("register_first", "not_officer"):
+                return jsonify({"publish_ok": False,
+                                "publish_error": target}), 403
+            # переклад опису (мережа — у потоці Flask, як у Tk після OK)
+            try:
+                from deep_translator import GoogleTranslator
+                desc_en = GoogleTranslator(source='auto',
+                                           target='en').translate(desc) or desc
+            except Exception:
+                desc_en = desc
+            # дублікат для однієї мапи — дзеркало
+            # painting_palette._ask_publish_description (comment вже англ.)
+            if scope == "map":
+                map_id = getattr(app_, "current_map_eng", None)
+                if map_id:
+                    try:
+                        import firebase_reporter
+                        import requests
+                        r = requests.get(
+                            firebase_reporter._rtdb_url("schemes.json"),
+                            timeout=10)
+                        data = r.json() if r.status_code == 200 else None
+                        if isinstance(data, dict):
+                            for item in data.values():
+                                if (isinstance(item, dict)
+                                        and item.get("map_id") == map_id
+                                        and item.get("comment", "")
+                                        == desc_en):
+                                    return jsonify({
+                                        "publish_ok": False,
+                                        "publish_error": "duplicate"}), 409
+                    except Exception:
+                        pass
+
+            def work():
+                if target == "group":
+                    res = publish_group_scope(app_, app_.painter, scope,
+                                              desc, desc_en)
+                    if res.get("ok"):
+                        gname = res.get("group_name", "?")
+                        if res.get("mode") == "updated":
+                            msg = f'Updated scheme for "{gname}"!'
+                        else:
+                            msg = f'Published to "{gname}"!'
+                        return {"publish_ok": True, "publish_msg": msg,
+                                "publish_target": "group"}
+                    errg = str(res.get("error") or "publish_failed")
+                    return {"publish_ok": False, "publish_error": errg,
+                            "publish_msg": errg}
+                ok, msg = publish_public_scope(app_, app_.painter, scope,
+                                               desc_en, wait=True)
+                if ok:
+                    return {"publish_ok": True, "publish_msg": "Published!",
+                            "publish_target": "public"}
+                err = str(msg or "publish_failed")
+                return {"publish_ok": False, "publish_error": err,
+                        "publish_msg": err}
+
+            with bridge._paint_lock:
+                try:
+                    res = bridge.run_on_main(work)
+                except Exception as e:
+                    return jsonify({"publish_ok": False,
+                                    "publish_error": str(e)}), 503
+            return jsonify(res)
+
         # /api/paint/display_list?map_id= ----------------------------------
         @flask_app.get("/api/paint/display_list")
         def api_display_list():

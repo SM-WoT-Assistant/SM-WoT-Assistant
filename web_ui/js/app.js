@@ -294,11 +294,25 @@ function openModal(opts) {
   }
   const foot = $("#mFoot");
   foot.innerHTML = "";
+  const footBtns = [];
   (opts.buttons || []).forEach(b => {
     const btn = document.createElement("button");
     btn.textContent = b.label;
     btn.className = b.cls || "alt";
-    btn.addEventListener("click", () => closeModal(b.value));
+    footBtns.push(btn);
+    btn.addEventListener("click", async () => {
+      if (opts.onButton) {
+        // Валідація ДО закриття (дзеркало Tk on_ok): onButton повертає
+        // false → модалка лишається відкритою з показаною помилкою.
+        if (btn.disabled) return;
+        footBtns.forEach(x => { x.disabled = true; });
+        let go = true;
+        try { go = await opts.onButton(b.value); } catch (_) { go = false; }
+        footBtns.forEach(x => { x.disabled = false; });
+        if (go === false) return;
+      }
+      closeModal(b.value);
+    });
     foot.appendChild(btn);
   });
   $("#modalWrap").hidden = false;
@@ -479,6 +493,8 @@ $("#mClose").addEventListener("click", () => closeModal(null));
 $("#modalWrap").addEventListener("keydown", e => {
   if (e.key === "Escape") { e.preventDefault(); closeModal(null); }
   else if (e.key === "Enter") {
+    // textarea (опис публікації): Enter = перенос рядка, не кнопка OK
+    if (e.target && e.target.tagName === "TEXTAREA") return;
     const ok = $("#mFoot .ok");
     if (ok) { e.preventDefault(); ok.click(); }
   }
@@ -716,7 +732,99 @@ async function openCommunityDialog() {
   await runCommunityDownloads(items.filter(s => selected.has(s.scheme_id)));
 }
 
+/* ---------------- publish (Stage 5d) ---------------- */
+const PUB_ERR = {
+  register_first: "register first",
+  not_officer: "only officer can publish",
+  no_group: "select a group first",
+  no_map: "no map selected",
+  no_drawings: "nothing on this map",
+  no_drawings_all: "no drawings on any map",
+  desc_required: "description required",
+  duplicate: "duplicate description for this map",
+  publish_failed: "publish failed",
+  timeout: "publish timeout",
+  bad_scope: "bad scope",
+};
+
+async function openPublishDialog(scope) {
+  let info = null;
+  try {
+    const r = await fetch("/api/paint/publish_info", { cache: "no-store" });
+    info = r.ok ? await r.json() : null;
+  } catch (_) { info = null; }
+  if (!info) { setStatus("publish: bridge error"); return; }
+  if (!info.registered) { setStatus("publish: register first"); return; }
+  const n = scope === "map" ? (info.count_map || 0) : (info.count_all || 0);
+  if (!n) {
+    setStatus(scope === "map" ? "publish: nothing on this map"
+                              : "publish: no drawings anywhere");
+    return;
+  }
+  const title = scope === "map" ? "Publish map" : "Publish all";
+  let hint = scope === "map" ? ("Publishing: " + (info.map_name || ""))
+                             : ("Publishing " + n + " map(s)");
+  if (info.group) {
+    hint += "\nGroup: " + info.group.name +
+            " (role: " + (info.group.role || "member") + ")";
+  }
+  await openModal({
+    title: title,
+    hint: hint,
+    bodyFn: function (body) {
+      const ta = document.createElement("textarea");
+      ta.id = "mDesc";
+      ta.rows = 3;
+      ta.placeholder = "Description (required)";
+      body.appendChild(ta);
+      const e = document.createElement("div");
+      e.className = "merr";
+      e.id = "mDescErr";
+      e.style.display = "none";
+      body.appendChild(e);
+    },
+    buttons: [
+      { label: "Cancel", cls: "alt", value: null },
+      { label: "Publish", cls: "ok", value: "pub" },
+    ],
+    onButton: async function (val) {
+      if (val !== "pub") return true;
+      const ta = document.getElementById("mDesc");
+      const errEl = document.getElementById("mDescErr");
+      function showErr(m) {
+        if (!errEl) return;
+        errEl.textContent = m || "";
+        errEl.style.display = m ? "block" : "none";
+      }
+      const desc = ta ? ta.value.trim() : "";
+      if (!desc) { showErr("Description required"); return false; }
+      showErr("");
+      setStatus("publish: publishing…");
+      let r = null;
+      try {
+        const resp = await fetch("/api/paint/publish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scope: scope, description: desc }),
+        });
+        r = await resp.json();
+      } catch (_) { r = null; }
+      if (!r) { setStatus("publish: bridge error"); return true; }
+      if (r.publish_ok) {
+        setStatus("publish: " + (r.publish_msg || "published"));
+        return true;
+      }
+      const key = String(r.publish_error || "");
+      setStatus("publish: " +
+                (PUB_ERR[key] || r.publish_msg || key || "failed"));
+      return true;   // як у Tk: помилка публікації — діалог закривається
+    },
+  });
+}
+
 $("#btnCommunity").addEventListener("click", openCommunityDialog);
+$("#btnPublish").addEventListener("click", () => openPublishDialog("map"));
+$("#btnPublishAll").addEventListener("click", () => openPublishDialog("all"));
 $("#btnImport").addEventListener("click", () => $("#impFile").click());
 $("#impFile").addEventListener("change", onImportFile);
 $("#btnExport").addEventListener("click", () => doExport(false));

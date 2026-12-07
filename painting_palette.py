@@ -48,6 +48,195 @@ def build_community_items(public_schemes, groups_schemes, group_names=None):
     return items
 
 
+# ==========================================================================
+# Публікація схем (Етап 5d): ядра, спільні для Tk-діалогів і web_bridge.
+# ==========================================================================
+
+def build_public_publish(app, painter, scope):
+    """Гварди + payload публікації в загальнодоступний вузол schemes/.
+
+    scope="map" — поточна мапа; scope="all" — усі мапи з малюнками.
+    Повертає (ok, err_key, payload): err_key — ключ перекладу
+    (register_first / no_map / no_drawings / no_drawings_all),
+    payload — аргументи для firebase_drawings.publish_drawing.
+    """
+    import config
+    import firebase_identity
+    if not firebase_identity.is_registered():
+        return False, "register_first", None
+    if scope == "map":
+        map_id = getattr(app, "current_map_eng", None)
+        if not map_id:
+            return False, "no_map", None
+        elements = painter.drawings.get(map_id) or []
+        if not elements:
+            return False, "no_drawings", None
+        map_name = config.MAP_NAMES_EN.get(map_id, map_id)
+        return True, None, {
+            "map_name": map_name, "map_id": map_id,
+            "elements_data": list(elements), "title": map_name,
+        }
+    maps_with = {k: v for k, v in painter.drawings.items()
+                 if isinstance(v, list) and len(v) > 0}
+    if not maps_with:
+        return False, "no_drawings_all", None
+    bundle = {
+        "type": "all_maps",
+        "drawings": dict(maps_with),
+        "map_names": {k: config.MAP_NAMES_EN.get(k, k) for k in maps_with},
+        "version": config.load_version(),
+        "total_maps": len(maps_with),
+        "total_elements": sum(len(v) for v in maps_with.values()),
+    }
+    return True, None, {
+        "map_name": "All Maps", "map_id": "all_maps",
+        "elements_data": bundle, "title": "All Maps",
+    }
+
+
+def publish_public_scope(app, painter, scope, desc_en, wait=False,
+                         on_done=None):
+    """Публікує в загальнодоступний schemes/ (спільне ядро Tk і web).
+
+    wait=True (web) — блокує викликавача до завершення відправки
+    (максимум 30 с) і повертає (ok, msg). wait=False (Tk) — стартує
+    асинхронну відправку, результат приходить у on_done(ok, msg),
+    повертає (True, None).
+    """
+    ok, err, payload = build_public_publish(app, painter, scope)
+    if not ok:
+        return False, err
+    import firebase_drawings
+    if wait:
+        import threading
+        done = threading.Event()
+        box = {"ok": False, "msg": ""}
+
+        def _cb(okv, msg):
+            box["ok"] = bool(okv)
+            box["msg"] = msg or ""
+            done.set()
+
+        firebase_drawings.publish_drawing(
+            comment=desc_en, comment_en=desc_en, on_done=_cb, **payload)
+        if not done.wait(timeout=30):
+            return False, "timeout"
+        return box["ok"], box["msg"]
+    firebase_drawings.publish_drawing(
+        comment=desc_en, comment_en=desc_en, on_done=on_done, **payload)
+    return True, None
+
+
+def publish_group_scope(app, painter, scope, desc, desc_en):
+    """Публікує поточну мапу (scope="map") або всі мапи (scope="all") в
+    активну закриту групу (upsert: наявна схема мапи оновлюється).
+
+    Синхронно (як у Tk); викликавати з головного потоку. Повертає
+    {ok, error(key|msg), published, errors, total, group_name,
+     mode: created|updated|mixed}.
+    """
+    import time
+    import config
+    import firebase_identity
+    import firebase_groups
+    if not firebase_identity.is_registered():
+        return {"ok": False, "error": "register_first", "published": 0,
+                "errors": 0, "total": 0}
+    active_group = getattr(app, "active_group_id", None)
+    if not active_group or active_group == firebase_groups.PUBLIC_GROUP_ID:
+        return {"ok": False, "error": "no_group", "published": 0,
+                "errors": 0, "total": 0}
+    groups = getattr(app, "_cached_groups", {}) or {}
+    ginfo = groups.get(active_group, {})
+    if not isinstance(ginfo, dict):
+        ginfo = {}
+    group_name = ginfo.get("name", "?")
+    if ginfo.get("role", "") != "officer":
+        return {"ok": False, "error": "not_officer", "published": 0,
+                "errors": 0, "total": 0}
+    if scope == "map":
+        map_id = getattr(app, "current_map_eng", None)
+        if not map_id:
+            return {"ok": False, "error": "no_map", "published": 0,
+                    "errors": 0, "total": 0}
+        elements = painter.drawings.get(map_id) or []
+        if not elements:
+            return {"ok": False, "error": "no_drawings", "published": 0,
+                    "errors": 0, "total": 0}
+        maps = {map_id: list(elements)}
+    else:
+        maps = {k: v for k, v in painter.drawings.items()
+                if isinstance(v, list) and len(v) > 0}
+        if not maps:
+            return {"ok": False, "error": "no_drawings_all", "published": 0,
+                    "errors": 0, "total": 0}
+
+    try:
+        existing_group_schemes = firebase_groups.get_group_schemes(
+            active_group) or {}
+    except Exception:
+        existing_group_schemes = {}
+    scheme_by_map = {}
+    for sid, sdata in existing_group_schemes.items():
+        if isinstance(sdata, dict):
+            scheme_by_map[sdata.get("map_id")] = sid
+
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    ok_count = err_count = created = updated = 0
+    first_err = None
+    for map_id, elements in maps.items():
+        map_name = config.MAP_NAMES_EN.get(map_id, map_id)
+        entry = {
+            "group_id": active_group, "map_id": map_id,
+            "map_name": map_name, "elements": list(elements),
+            "comment": desc, "comment_en": desc_en,
+            "updated_at": now, "_synced_at": now,
+        }
+        existing_id = scheme_by_map.get(map_id)
+        if existing_id:
+            ok, msg = firebase_groups.update_group_scheme(
+                active_group, existing_id, elements_data=elements,
+                comment=desc, comment_en=desc_en)
+            if ok:
+                ok_count += 1
+                updated += 1
+                entry["drawing_id"] = existing_id
+                painter._group_schemes[existing_id] = entry
+            else:
+                err_count += 1
+                first_err = first_err or msg
+        else:
+            drawing_id, ok, msg = firebase_groups.publish_to_group(
+                group_id=active_group, map_id=map_id, map_name=map_name,
+                elements_data=elements, comment=desc, comment_en=desc_en)
+            if ok:
+                ok_count += 1
+                created += 1
+                if drawing_id:
+                    entry["drawing_id"] = drawing_id
+                    painter._group_schemes[drawing_id] = entry
+            else:
+                err_count += 1
+                first_err = first_err or msg
+    if ok_count > 0:
+        try:
+            app._save_group_schemes_to_cache()
+        except Exception:
+            pass
+    if updated and not created:
+        mode = "updated"
+    elif created and not updated:
+        mode = "created"
+    else:
+        mode = "mixed"
+    return {
+        "ok": err_count == 0,
+        "error": None if err_count == 0 else (first_err or "publish_failed"),
+        "published": ok_count, "errors": err_count, "total": len(maps),
+        "group_name": group_name, "mode": mode,
+    }
+
+
 class DrawingPalette(tk.Toplevel):
     def __init__(self, root, painter, app):
         super().__init__(root)
@@ -1487,10 +1676,14 @@ class DrawingPalette(tk.Toplevel):
                     self.app.t('ui', 'publish_error').format(msg=msg),
                     is_error=True))
 
-        firebase_drawings.publish_drawing(
-            map_name=map_name, map_id=self.app.current_map_eng,
-            elements_data=drawings, title=map_name,
-            comment=desc_en, comment_en=desc_en, on_done=on_done)
+        pub_ok, pub_err = publish_public_scope(
+            self.app, self.painter, "map", desc_en,
+            wait=False, on_done=on_done)
+        if not pub_ok:
+            self.after(0, lambda e=pub_err: self._show_custom_message(
+                self.app.t('ui', 'publish_map'),
+                self.app.t('ui', 'publish_error').format(msg=e),
+                is_error=True))
 
     def _publish_all(self):
         import config
@@ -1517,23 +1710,18 @@ class DrawingPalette(tk.Toplevel):
             return
         desc_en = self._translate_to_english(desc)
 
-        bundle = {
-            "type": "all_maps",
-            "drawings": {k: v for k, v in maps_with.items()},
-            "map_names": {k: config.MAP_NAMES_EN.get(k, k) for k in maps_with},
-            "version": config.load_version(),
-            "total_maps": len(maps_with),
-            "total_elements": sum(len(v) for v in maps_with.values()),
-        }
-
         def on_done(ok, msg):
             self.after(0, lambda: self._show_publish_all_result(
                 {"ok": 1 if ok else 0, "errors": 0 if ok else 1, "total": 1}))
 
-        firebase_drawings.publish_drawing(
-            map_name="All Maps", map_id="all_maps",
-            elements_data=bundle, title="All Maps",
-            comment=desc_en, comment_en=desc_en, on_done=on_done)
+        pub_ok, pub_err = publish_public_scope(
+            self.app, self.painter, "all", desc_en,
+            wait=False, on_done=on_done)
+        if not pub_ok:
+            self.after(0, lambda e=pub_err: self._show_custom_message(
+                self.app.t('ui', 'publish_all'),
+                self.app.t('ui', 'publish_error').format(msg=e),
+                is_error=True))
 
     def _ask_publish_description(self, name, count=0, existing_comments=None,
                                   map_id=None, map_ids=None):
@@ -1654,66 +1842,20 @@ class DrawingPalette(tk.Toplevel):
             return
         desc_en = self._translate_to_english(desc)
 
-        # Upsert: check if a scheme for this map already exists in the group
-        group_schemes = firebase_groups.get_group_schemes(active_group)
-        existing_drawing_id = None
-        for sid, sdata in group_schemes.items():
-            if sdata.get("map_id") == self.app.current_map_eng:
-                existing_drawing_id = sid
-                break
-
-        import time
-        if existing_drawing_id:
-            ok, msg = firebase_groups.update_group_scheme(
-                active_group, existing_drawing_id, elements_data=drawings,
-                comment=desc, comment_en=desc_en)
-            if ok:
-                self.painter._group_schemes[existing_drawing_id] = {
-                    "drawing_id": existing_drawing_id,
-                    "group_id": active_group,
-                    "map_id": self.app.current_map_eng,
-                    "map_name": map_name,
-                    "elements": list(drawings),
-                    "comment": desc,
-                    "comment_en": desc_en,
-                    "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    "_synced_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                }
-                self.app._save_group_schemes_to_cache()
-                self._refresh_linked_schemes_list()
-                self.after(0, lambda: self._show_custom_message(
-                    "Publish", f"Updated scheme for \"{group_name}\"!"))
-            else:
-                self.after(0, lambda: self._show_custom_message(
-                    "Publish Error", msg, is_error=True))
+        res = publish_group_scope(self.app, self.painter, "map",
+                                  desc, desc_en)
+        if res.get("ok"):
+            mode = res.get("mode")
+            gname = res.get("group_name", "?")
+            msg = (f"Updated scheme for \"{gname}\"!" if mode == "updated"
+                   else f"Published to \"{gname}\"!")
+            self._refresh_linked_schemes_list()
+            self.after(0, lambda m=msg: self._show_custom_message(
+                "Publish", m))
         else:
-            drawing_id, ok, msg = firebase_groups.publish_to_group(
-                group_id=active_group,
-                map_id=self.app.current_map_eng,
-                map_name=map_name,
-                elements_data=drawings,
-                comment=desc,
-                comment_en=desc_en,
-            )
-            if ok and drawing_id:
-                self.painter._group_schemes[drawing_id] = {
-                    "drawing_id": drawing_id,
-                    "group_id": active_group,
-                    "map_id": self.app.current_map_eng,
-                    "map_name": map_name,
-                    "elements": list(drawings),
-                    "comment": desc,
-                    "comment_en": desc_en,
-                    "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    "_synced_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                }
-                self.app._save_group_schemes_to_cache()
-                self._refresh_linked_schemes_list()
-                self.after(0, lambda: self._show_custom_message(
-                    "Publish", f"Published to \"{group_name}\"!"))
-            else:
-                self.after(0, lambda: self._show_custom_message(
-                    "Publish Error", msg, is_error=True))
+            err = str(res.get("error") or "?")
+            self.after(0, lambda e=err: self._show_custom_message(
+                "Publish Error", e, is_error=True))
 
     def _publish_all_to_group(self):
         """Публікує всі мапи з малюнками в активну групу (upsert per map)."""
@@ -1757,73 +1899,14 @@ class DrawingPalette(tk.Toplevel):
             return
         desc_en = self._translate_to_english(desc)
 
-        import config
-        ok_count = 0
-        err_count = 0
-        import time
-
-        # Fetch existing schemes once for upsert
-        existing_group_schemes = firebase_groups.get_group_schemes(active_group)
-        scheme_by_map = {}
-        for sid, sdata in existing_group_schemes.items():
-            scheme_by_map[sdata.get("map_id")] = sid
-
-        for map_id, elements in maps_with.items():
-            map_name = config.MAP_NAMES_EN.get(map_id, map_id)
-            existing_id = scheme_by_map.get(map_id)
-            if existing_id:
-                ok, _ = firebase_groups.update_group_scheme(
-                    active_group, existing_id, elements_data=elements,
-                    comment=desc, comment_en=desc_en)
-                if ok:
-                    ok_count += 1
-                    self.painter._group_schemes[existing_id] = {
-                        "drawing_id": existing_id,
-                        "group_id": active_group,
-                        "map_id": map_id,
-                        "map_name": map_name,
-                        "elements": list(elements),
-                        "comment": desc,
-                        "comment_en": desc_en,
-                        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                        "_synced_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    }
-                else:
-                    err_count += 1
-            else:
-                drawing_id, ok, _ = firebase_groups.publish_to_group(
-                    group_id=active_group,
-                    map_id=map_id,
-                    map_name=map_name,
-                    elements_data=elements,
-                    comment=desc,
-                    comment_en=desc_en,
-                )
-                if ok:
-                    ok_count += 1
-                    if drawing_id:
-                        self.painter._group_schemes[drawing_id] = {
-                            "drawing_id": drawing_id,
-                            "group_id": active_group,
-                            "map_id": map_id,
-                            "map_name": map_name,
-                            "elements": list(elements),
-                            "comment": desc,
-                            "comment_en": desc_en,
-                            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                            "_synced_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                        }
-                else:
-                    err_count += 1
-
-        if ok_count > 0:
-            self.app._save_group_schemes_to_cache()
+        res = publish_group_scope(self.app, self.painter, "all",
+                                  desc, desc_en)
+        if res.get("published"):
             self._refresh_linked_schemes_list()
-
         self._show_publish_all_result({
-            "ok": ok_count,
-            "errors": err_count,
-            "total": len(maps_with),
+            "ok": res.get("published", 0),
+            "errors": res.get("errors", 0),
+            "total": res.get("total", 0),
         })
 
     def _translate_to_english(self, text):
