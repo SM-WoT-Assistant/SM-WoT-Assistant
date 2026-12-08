@@ -63,9 +63,10 @@ COLORS.forEach((c, i) => {
 });
 $("#colorPrev").style.color = curColor;
 
-/* inert topbar / action buttons announce themselves */
+/* inert topbar / action buttons announce themselves (btnToken знято в 5e —
+   він має реальний обробник: копіювання invite-коду) */
 ["btnGear", "btnMin", "btnClose",
- "btnIdent", "btnIdentEdit", "btnDelete", "btnClear", "btnAll", "btnToken"]
+ "btnIdent", "btnIdentEdit", "btnDelete", "btnClear", "btnAll"]
  .forEach(id => {
   const el = document.getElementById(id);
   if (el) el.addEventListener("click", () => setStatus("click: " + (el.textContent || id).trim()));
@@ -210,6 +211,7 @@ async function loadSchemes(selectName) {
        обробник зміни схеми (баг 04.12/05.12.2026: ReferenceError →
        suppressScheme=true назавжди → вибір схеми ігнорувався) */
     suppressScheme = false;
+    refreshBaseInfo();   /* Stage 5e: статус/кнопки секції Base */
   }
 }
 
@@ -830,9 +832,482 @@ $("#impFile").addEventListener("change", onImportFile);
 $("#btnExport").addEventListener("click", () => doExport(false));
 $("#btnExportAll").addEventListener("click", () => doExport(true));
 
+/* ---------------- Stage 5e: base schemes + groups + linked ----------------
+   Логіка у Python (D2): base → /api/paint/base*, групи → /api/groups,
+   linked-hide → palette action linked_hide. Тут — збір вводу, модалки,
+   рендер списків. Діалоги повторюють Tk-поведінку (create/join/manage,
+   confirm перед delete). */
+let baseCache = null;   /* остання відповідь /api/paint/base_info */
+let groupsCache = { active_id: "public", groups: [], token: null };
+
+async function jpost(path, body) {
+  try {
+    const r = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+    let j = null;
+    try { j = await r.json(); } catch (_) { j = null; }
+    return { status: r.status, data: j };
+  } catch (_) { return { status: 0, data: null }; }
+}
+
+/* ---- linked-схеми активної групи (payload.linked → #linked) ---- */
+function renderLinked(items) {
+  const box = $("#linked");
+  if (!box) return;
+  if (!items || !items.length) {
+    box.className = "dim";
+    box.textContent = "no linked schemes";
+    return;
+  }
+  box.className = "";
+  box.innerHTML = "";
+  items.forEach(it => {
+    const row = document.createElement("div");
+    row.className = "lrow" + (it.hidden ? " hid" : "");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !it.hidden;   /* checked = показано (як у Tk) */
+    cb.title = "show / hide";
+    cb.addEventListener("change", async function () {
+      const p = await paintApi("linked_hide",
+        { sid: it.sid, hidden: !cb.checked });
+      if (p && p.linked_error) {
+        setStatus("linked: " + p.linked_error);
+        cb.checked = !cb.checked;   /* відкат стану */
+      } else if (p && p.linked) {
+        renderLinked(p.linked);     /* синхронізувати решту рядків */
+      }
+    });
+    const lab = document.createElement("span");
+    lab.textContent = it.map_name + " · " + it.updated_at +
+                      (it.hidden ? " (hidden)" : "");
+    row.appendChild(cb);
+    row.appendChild(lab);
+    box.appendChild(row);
+  });
+}
+window.UIRenderLinked = renderLinked;
+
+/* ---- group selector (topbar) + token button ---- */
+
+function applyGroups(d) {
+  if (!d) return;
+  if (d.active_id) groupsCache.active_id = d.active_id;
+  if (d.groups) groupsCache.groups = d.groups;
+  if (d.token !== undefined) groupsCache.token = d.token;
+  const sel = $("#groupSel");
+  if (!sel) return;
+  sel.innerHTML = "";
+  const list = (groupsCache.groups && groupsCache.groups.length)
+    ? groupsCache.groups
+    : [{ id: "public", label: "Public" }];
+  list.forEach(g => {
+    const o = document.createElement("option");
+    o.value = g.id;
+    o.textContent = g.label;
+    sel.appendChild(o);
+  });
+  sel.value = groupsCache.active_id || "public";
+  if (sel.selectedIndex < 0 && list.length) sel.value = list[0].id;
+  updateTokenBtn();
+}
+
+function updateTokenBtn() {
+  const btn = $("#btnToken");
+  if (!btn) return;
+  const t = groupsCache.token;
+  if (t && t.role === "officer") {
+    btn.hidden = false;
+    btn.textContent = "\u{1F4CB} " + (t.code ? t.code.slice(0, 8) : "------");
+    btn.style.color = "#ffaa00";
+  } else if (t) {
+    btn.hidden = false;
+    btn.textContent = "\u{1F512}";   /* member — locked */
+    btn.style.color = "#666";
+  } else {
+    btn.hidden = true;               /* Public active — як Tk */
+  }
+}
+
+async function loadGroups() {
+  const st = await jget("/api/groups");
+  if (st) applyGroups(st);
+}
+
+$("#groupSel").addEventListener("change", async function () {
+  const gid = this.value;
+  const r = await jpost("/api/groups", { action: "select", group_id: gid });
+  const d = r.data;
+  if (!d || !d.group_ok) {
+    setStatus("group: " + ((d && d.group_error) || "select failed"));
+    const sel = $("#groupSel");
+    if (sel) sel.value = groupsCache.active_id || "public";
+    return;
+  }
+  applyGroups(d);
+  /* елементи перефільтровані у Python (_source) — payload у відповіді */
+  if (d.elements && window.PaintUI) window.PaintUI.applyPaint(d);
+  if (window.PaintUI && window.PaintUI.refreshMapSel) {
+    window.PaintUI.refreshMapSel();   /* список мап з урахуванням групи */
+  }
+  await loadSchemes();
+  const opt = $("#groupSel").selectedOptions[0];
+  setStatus("group: " + (opt ? opt.textContent : gid));
+});
+
+$("#btnToken").addEventListener("click", async function () {
+  const t = groupsCache.token;
+  if (!t) return;
+  if (t.role !== "officer") { setStatus("group: locked"); return; }
+  let code = t.code;
+  if (!code) {
+    const r = await jpost("/api/groups", { action: "token" });
+    const d = r.data;
+    if (!d || !d.group_ok) {
+      setStatus("group: " + ((d && d.group_error) || "token failed"));
+      return;
+    }
+    code = d.code;
+    t.code = code;
+    updateTokenBtn();
+  }
+  try {
+    await navigator.clipboard.writeText(code);
+    setStatus("group: invite code copied");
+  } catch (_) {
+    setStatus("group: code " + code);
+  }
+});
+
+/* ---- Create / Join / Manage ---- */
+$("#btnGroupCreate").addEventListener("click", async function () {
+  await openModal({
+    title: "Create group",
+    bodyFn: function (body) {
+      const mk = (id, lab) => {
+        const l = document.createElement("label");
+        l.textContent = lab;
+        body.appendChild(l);
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.id = id;
+        body.appendChild(inp);
+      };
+      mk("gName", "Group name *");
+      mk("gDesc", "Description");
+      const e = document.createElement("div");
+      e.className = "merr";
+      e.id = "gErr";
+      e.style.display = "none";
+      body.appendChild(e);
+    },
+    hint: "Closed group: members join by invite code.",
+    buttons: [
+      { label: "Cancel", cls: "alt", value: null },
+      { label: "Create", cls: "ok", value: "ok" },
+    ],
+    onButton: async function (val) {
+      if (val !== "ok") return true;
+      const errEl = document.getElementById("gErr");
+      const groupErr = m => {
+        if (errEl) {
+          errEl.textContent = m || "";
+          errEl.style.display = m ? "block" : "none";
+        }
+      };
+      const name = (document.getElementById("gName").value || "").trim();
+      const desc = (document.getElementById("gDesc").value || "").trim();
+      if (name.length < 2) {
+        groupErr("Name must be at least 2 characters");
+        return false;
+      }
+      groupErr("");
+      const r = await jpost("/api/groups",
+        { action: "create", name: name, desc: desc });
+      const d = r.data;
+      if (!d || !d.group_ok) {
+        if (r.status === 0) { setStatus("group: bridge error"); return true; }
+        groupErr((d && d.group_error) || "Create failed");
+        return false;
+      }
+      applyGroups(d);
+      setStatus("group: created \"" + name + "\" — invite code " + d.code);
+      return true;
+    },
+  });
+});
+
+$("#btnGroupJoin").addEventListener("click", async function () {
+  await openModal({
+    title: "Join group",
+    bodyFn: function (body) {
+      const l = document.createElement("label");
+      l.textContent = "Invite code";
+      body.appendChild(l);
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.id = "gCode";
+      inp.placeholder = "e.g. 3F9A2B";
+      body.appendChild(inp);
+      const e = document.createElement("div");
+      e.className = "merr";
+      e.id = "gErr";
+      e.style.display = "none";
+      body.appendChild(e);
+    },
+    hint: "Enter the invite code from the group officer.",
+    buttons: [
+      { label: "Cancel", cls: "alt", value: null },
+      { label: "Join", cls: "ok", value: "ok" },
+    ],
+    onButton: async function (val) {
+      if (val !== "ok") return true;
+      const errEl = document.getElementById("gErr");
+      const groupErr = m => {
+        if (errEl) {
+          errEl.textContent = m || "";
+          errEl.style.display = m ? "block" : "none";
+        }
+      };
+      const code = (document.getElementById("gCode").value || "").trim();
+      if (code.length < 3) {
+        groupErr("Enter a valid invite code");
+        return false;
+      }
+      groupErr("");
+      const r = await jpost("/api/groups", { action: "join", code: code });
+      const d = r.data;
+      if (!d || !d.group_ok) {
+        if (r.status === 0) { setStatus("group: bridge error"); return true; }
+        groupErr((d && d.group_error) || "Invalid code");
+        return false;
+      }
+      applyGroups(d);
+      setStatus("group: joined \"" + (d.name || "") + "\"");
+      return true;
+    },
+  });
+});
+
+function renderManageBody(body, info) {
+  /* invite code → clipboard */
+  const codeRow = document.createElement("div");
+  codeRow.className = "row";
+  const codeBtn = document.createElement("button");
+  codeBtn.className = "mini blu wide";
+  codeBtn.textContent = "Copy invite: " + (info.invite_code || "------");
+  codeBtn.addEventListener("click", async () => {
+    if (!info.invite_code) return;
+    try {
+      await navigator.clipboard.writeText(info.invite_code);
+      setStatus("group: invite code copied");
+    } catch (_) {
+      setStatus("group: code " + info.invite_code);
+    }
+  });
+  codeRow.appendChild(codeBtn);
+  body.appendChild(codeRow);
+
+  /* members */
+  const mh = document.createElement("div");
+  mh.className = "mhint";
+  mh.textContent = "Members (" + info.members.length + ")";
+  body.appendChild(mh);
+  info.members.forEach(m => {
+    const row = document.createElement("div");
+    row.className = "lrow";
+    const sp = document.createElement("span");
+    sp.textContent = m.nickname + (m.role === "officer" ? " · officer" : "");
+    row.appendChild(sp);
+    if (m.role !== "officer") {
+      const kb = document.createElement("button");
+      kb.className = "mini";
+      kb.textContent = "Remove";
+      kb.addEventListener("click", async () => {
+        const rr = await jpost("/api/groups", { action: "kick", uid: m.uid });
+        if (rr.data && rr.data.group_ok) {
+          row.remove();
+          setStatus("group: removed " + m.nickname);
+        } else {
+          setStatus("group: " +
+            ((rr.data && rr.data.group_error) || "remove failed"));
+        }
+      });
+      row.appendChild(kb);
+    }
+    body.appendChild(row);
+  });
+
+  /* group schemes */
+  const sh = document.createElement("div");
+  sh.className = "mhint";
+  sh.textContent = "Group schemes (" + info.schemes.length + ")";
+  body.appendChild(sh);
+  info.schemes.forEach(s => {
+    const row = document.createElement("div");
+    row.className = "lrow";
+    const sp = document.createElement("span");
+    sp.textContent = s.map_name + " · " + s.updated +
+                     (s.comment ? " · " + s.comment : "");
+    row.appendChild(sp);
+    const db = document.createElement("button");
+    db.className = "mini";
+    db.textContent = "Remove";
+    db.addEventListener("click", async () => {
+      const rr = await jpost("/api/groups",
+        { action: "delete_scheme", sid: s.sid });
+      if (rr.data && rr.data.group_ok) {
+        row.remove();
+        setStatus("group: scheme removed");
+      } else {
+        setStatus("group: " +
+          ((rr.data && rr.data.group_error) || "remove failed"));
+      }
+    });
+    row.appendChild(db);
+    body.appendChild(row);
+  });
+}
+
+$("#btnGroupManage").addEventListener("click", async function () {
+  const r = await jpost("/api/groups", { action: "manage_info" });
+  const info = r.data;
+  if (!info || !info.group_ok) {
+    setStatus("group: " + ((info && info.group_error) || "manage failed"));
+    return;
+  }
+  const v = await openModal({
+    title: "Manage — " + info.name,
+    wide: true,
+    hint: info.description || "",
+    bodyFn: function (body) { renderManageBody(body, info); },
+    buttons: [
+      { label: "Close", cls: "alt", value: null },
+      { label: "Delete group", cls: "ok", value: "del" },
+    ],
+  });
+  if (v !== "del") return;
+  /* окрема модалка підтвердження (одна #modalWrap — вкладених немає) */
+  const c = await openModal({
+    title: "Delete group",
+    hint: "Delete \"" + info.name + "\" and all its schemes? " +
+          "This cannot be undone.",
+    buttons: [
+      { label: "Cancel", cls: "alt", value: null },
+      { label: "Delete", cls: "ok", value: "yes" },
+    ],
+  });
+  if (c !== "yes") return;
+  const rd = await jpost("/api/groups", { action: "delete_group" });
+  const d = rd.data;
+  if (!d || !d.group_ok) {
+    setStatus("group: " + ((d && d.group_error) || "delete failed"));
+    return;
+  }
+  applyGroups(d);
+  if (d.elements && window.PaintUI) window.PaintUI.applyPaint(d);
+  if (window.PaintUI && window.PaintUI.refreshMapSel) {
+    window.PaintUI.refreshMapSel();
+  }
+  await loadSchemes();
+  setStatus("group: deleted");
+});
+
+/* ---- Base: MAKE/REMOVE/DELETE обраної схеми ---- */
+async function refreshBaseInfo() {
+  const info = $("#baseInfo");
+  const tg = $("#btnBaseToggle");
+  const del = $("#btnBaseDelete");
+  if (!info) return;
+  const sel = $("#schemeSel");
+  const did = sel ? sel.value : "";
+  baseCache = null;
+  if (!did || did === "\u2014") {
+    info.textContent = "select a scheme";
+    info.className = "dim";
+    if (tg) { tg.disabled = true; tg.textContent = "MAKE BASE"; }
+    if (del) del.disabled = true;
+    return;
+  }
+  let bi = null;
+  try {
+    const resp = await fetch("/api/paint/base_info?drawing_id=" +
+      encodeURIComponent(did), { cache: "no-store" });
+    bi = resp.ok ? await resp.json() : null;
+  } catch (_) { bi = null; }
+  if (!bi || !bi.found) {
+    info.textContent = (bi && bi.base_error) ? bi.base_error : "scheme not found";
+    info.className = "dim";
+    if (tg) { tg.disabled = true; tg.textContent = "MAKE BASE"; }
+    if (del) del.disabled = true;
+    return;
+  }
+  baseCache = bi;
+  info.textContent = (bi.is_base ? "base scheme: " : "scheme: ") +
+                     (bi.name || did) + (bi.admin ? "" : " · admin only");
+  info.className = bi.is_base ? "" : "dim";
+  if (tg) {
+    tg.disabled = !bi.admin;
+    tg.textContent = bi.is_base ? "REMOVE FROM BASE" : "MAKE BASE";
+  }
+  if (del) del.disabled = false;
+}
+
+$("#btnBaseToggle").addEventListener("click", async function () {
+  const sel = $("#schemeSel");
+  const did = sel ? sel.value : "";
+  if (!did || !baseCache) return;
+  const r = await jpost("/api/paint/base",
+    { drawing_id: did, action: "toggle" });
+  const d = r.data;
+  if (!d || !d.base_ok) {
+    setStatus("base: " + ((d && d.base_error) || "toggle failed"));
+    return;
+  }
+  setStatus("base: " + (d.is_base ? "added: " : "removed: ") +
+            (d.name || ""));
+  await loadSchemes(d.name || null);
+});
+
+$("#btnBaseDelete").addEventListener("click", async function () {
+  const sel = $("#schemeSel");
+  const did = sel ? sel.value : "";
+  if (!did || did === "\u2014") return;
+  const cur = sel.selectedOptions[0];
+  const name = cur ? cur.textContent.replace(/^\u2605 /, "") : did;
+  const v = await openModal({
+    title: "Delete scheme",
+    hint: "Delete \"" + name + "\"? This cannot be undone.",
+    buttons: [
+      { label: "Cancel", cls: "alt", value: null },
+      { label: "Delete", cls: "ok", value: "del" },
+    ],
+  });
+  if (v !== "del") return;
+  const r = await jpost("/api/paint/base",
+    { drawing_id: did, action: "delete" });
+  const d = r.data;
+  if (!d || !d.base_ok) {
+    setStatus("delete: " + ((d && d.base_error) || "failed"));
+    return;
+  }
+  setStatus("deleted: " + name);
+  await loadSchemes();
+  /* Tk після видалення вантажить наступну обрану схему — web робить те саме
+     через власний load-guard (ядро auto-load не містить) */
+  const sel2 = $("#schemeSel");
+  if (sel2 && sel2.value && sel2.value !== "\u2014") {
+    await doLoad(sel2.value);
+  }
+});
+
 /* boot */
 (async () => {
   await loadState();
+  await loadGroups();     /* Stage 5e: groupSel + token button */
   await loadMaps();
   await loadSchemes();
   connectEvents();

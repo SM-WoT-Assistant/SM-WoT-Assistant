@@ -1975,25 +1975,44 @@ class WotAssistantHQ:
             return
         msg = self.t('ui', 'context_delete_confirm').format(name=scheme_name)
         if dialog_utils.dark_confirmbox(self.root, self.t('ui', 'context_delete_scheme'), msg):
-            was_editing = bool(
-                self._editing_scheme
-                and self._editing_scheme.get('drawing_id') == drawing_id)
-            tactics_manager.delete_scheme_from_db(config.SCHEMES_FILE, drawing_id)
-            if was_editing:
-                self._editing_scheme = None
-            if self.settings.get("last_selected_scheme") == scheme_name:
-                self.settings["last_selected_scheme"] = ""
-            self._refresh_saved_schemes_list()
-            # Load whatever scheme is now selected so name and canvas match
-            if getattr(self, 'saved_schemes_cb', None) and (self.saved_schemes_cb['values'] or []):
+            res = self._scheme_delete_core(drawing_id)
+            # Load whatever scheme is now selected so name and canvas match.
+            # Kept OUT of the core: the auto-load runs Tk's guard flow (which
+            # may open a dialog) — invisible in web mode; the web client
+            # repeats the load itself through its own guard modal.
+            if res.get("ok") and getattr(self, 'saved_schemes_cb', None) \
+                    and (self.saved_schemes_cb['values'] or []):
                 self.root.after(0, self._on_saved_scheme_select)
-            if scheme.get('is_base') and getattr(self, '_admin_present', False):
-                def _rtdb():
-                    try:
-                        firebase_drawings.delete_base_scheme(drawing_id)
-                    except Exception as e:
-                        print(f"[BASE] RTDB delete error: {e}")
-                threading.Thread(target=_rtdb, daemon=True).start()
+
+    def _scheme_delete_core(self, drawing_id):
+        """Widget-free delete body (web Stage 5e shares it; Tk wraps with a
+        confirm dialog + auto-load). Returns {"ok": True, "is_base": bool} or
+        {"ok": False, "error": "not_found"|"base_admin_required"}."""
+        import tactics_manager
+        db = tactics_manager._load_db(config.SCHEMES_FILE)
+        scheme = db.get(drawing_id)
+        if not scheme:
+            return {"ok": False, "error": "not_found"}
+        if scheme.get('is_base') and not getattr(self, '_admin_present', False):
+            return {"ok": False, "error": "base_admin_required"}
+        was_editing = bool(
+            self._editing_scheme
+            and self._editing_scheme.get('drawing_id') == drawing_id)
+        tactics_manager.delete_scheme_from_db(config.SCHEMES_FILE, drawing_id)
+        if was_editing:
+            self._editing_scheme = None
+        if self.settings.get("last_selected_scheme") == scheme.get('scheme_name', ''):
+            self.settings["last_selected_scheme"] = ""
+        self._refresh_saved_schemes_list()
+        if scheme.get('is_base') and getattr(self, '_admin_present', False):
+            def _rtdb():
+                try:
+                    import firebase_drawings
+                    firebase_drawings.delete_base_scheme(drawing_id)
+                except Exception as e:
+                    print(f"[BASE] RTDB delete error: {e}")
+            threading.Thread(target=_rtdb, daemon=True).start()
+        return {"ok": True, "is_base": bool(scheme.get('is_base'))}
 
     def _edit_scheme_from_context(self, drawing_id, current_name, current_desc):
         """Rename scheme via dialog. Base schemes: admin only."""

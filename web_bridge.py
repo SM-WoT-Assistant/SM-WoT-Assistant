@@ -515,10 +515,58 @@ class Bridge:
             "preview": preview,
             "palette": pal,
             "sel": sel,
+            "linked": self._linked_payload(),
             # клієнт адаптує свій лічильник seq (сторінковий reload / нова
             # вкладка стартує з 0 — без цього всі події падали б у duplicate)
             "last_seq": int(self._last_seq),
         }
+
+    def _linked_payload(self):
+        """Linked (downloaded) schemes of the active group — Stage 5e.
+        Mirror of painting_palette._refresh_linked_schemes_list: filter by
+        active_group, sid = "{gid}__{did}", hidden from
+        painter._hidden_download_schemes. Read on the Tk main thread only
+        (called inside _paint_payload)."""
+        import config
+        app = self.app
+        painter = app.painter
+        active = getattr(app, "active_group_id", None)
+        hidden = getattr(painter, "_hidden_download_schemes", set())
+        out = []
+        for did, gs in (getattr(painter, "_group_schemes", {}) or {}).items():
+            if not isinstance(gs, dict):
+                continue
+            if active and gs.get("group_id") != active:
+                continue
+            gid_ = gs.get("group_id", "")
+            sid = f"{gid_}__{did}"
+            map_id = gs.get("map_id", "")
+            out.append({
+                "sid": sid,
+                "group_id": gid_,
+                "drawing_id": did,
+                "map_id": map_id,
+                "map_name": config.MAP_NAMES_EN.get(map_id, map_id),
+                "updated_at": (gs.get("updated_at") or "")[:10],
+                "hidden": sid in hidden,
+            })
+        return out
+
+    def _linked_hide_web(self, app, pal, value):
+        """Toggle hidden flag of a linked scheme — Stage 5e. Mirror of the
+        checkbox in painting_palette._refresh_linked_schemes_list (set +
+        _save_group_schemes_to_cache; like Tk, the flag is persisted state,
+        rendering stays unchanged)."""
+        sid = str((value or {}).get("sid") or "")
+        if not sid:
+            return {"linked_error": "bad_sid"}
+        hidden = app.painter._hidden_download_schemes
+        if bool((value or {}).get("hidden")):
+            hidden.add(sid)
+        else:
+            hidden.discard(sid)
+        app._save_group_schemes_to_cache()
+        return {}
 
     def _apply_endpoint(self, which, xt, yt):
         """Перетягування ОДНІЄЇ опорної точки виділеного елемента (Phase 3).
@@ -1272,6 +1320,456 @@ class Bridge:
                                     "publish_error": str(e)}), 503
             return jsonify(res)
 
+        # /api/paint/base_info?drawing_id= ---------------------------------
+        # Read-only base status of a saved scheme (Stage 5e). Local file only.
+        @flask_app.get("/api/paint/base_info")
+        def api_paint_base_info():
+            import tactics_manager
+            did = request.args.get("drawing_id", "").strip()
+            if not did:
+                return jsonify({"found": False,
+                                "base_error": "no_drawing_id"}), 400
+            try:
+                db = tactics_manager._load_db(config.SCHEMES_FILE)
+            except Exception as e:
+                return jsonify({"found": False, "base_error": str(e)}), 503
+            scheme = db.get(did)
+            if not isinstance(scheme, dict):
+                return jsonify({"found": False})
+            return jsonify({
+                "found": True,
+                "drawing_id": did,
+                "name": scheme.get("scheme_name", ""),
+                "is_base": bool(scheme.get("is_base")),
+                "admin": bool(getattr(bridge.app, "_admin_present", False)),
+            })
+
+        # /api/paint/base  {drawing_id, action: toggle|delete} --------------
+        # toggle = main._toggle_scheme_base (admin-only is_base flip + RTDB
+        # sync); delete = main._scheme_delete_core (confirm already shown by
+        # the client, mirror of dark_confirmbox).
+        @flask_app.post("/api/paint/base")
+        def api_paint_base():
+            import tactics_manager
+            d = request.get_json(silent=True) or {}
+            did = str(d.get("drawing_id") or "").strip()
+            action = str(d.get("action") or "")
+            if not did:
+                return jsonify({"base_ok": False,
+                                "base_error": "no_drawing_id"}), 400
+            if action not in ("toggle", "delete"):
+                return jsonify({"base_ok": False,
+                                "base_error": "bad_action"}), 400
+            app_ = bridge.app
+
+            if action == "toggle":
+                if not getattr(app_, "_admin_present", False):
+                    return jsonify({"base_ok": False,
+                                    "base_error": "admin_required"}), 403
+
+                def work_toggle():
+                    db = tactics_manager._load_db(config.SCHEMES_FILE)
+                    if did not in db:
+                        return None
+                    app_._toggle_scheme_base(did)
+                    db = tactics_manager._load_db(config.SCHEMES_FILE)
+                    s = db.get(did) or {}
+                    return {"is_base": bool(s.get("is_base")),
+                            "name": s.get("scheme_name", "")}
+
+                with bridge._paint_lock:
+                    try:
+                        res = bridge.run_on_main(work_toggle)
+                    except Exception as e:
+                        return jsonify({"base_ok": False,
+                                        "base_error": str(e)}), 503
+                if res is None:
+                    return jsonify({"base_ok": False,
+                                    "base_error": "not_found"}), 404
+                return jsonify({"base_ok": True, "drawing_id": did, **res})
+
+            # action == "delete"
+            def work_delete():
+                return app_._scheme_delete_core(did)
+
+            with bridge._paint_lock:
+                try:
+                    res = bridge.run_on_main(work_delete)
+                except Exception as e:
+                    return jsonify({"base_ok": False,
+                                    "base_error": str(e)}), 503
+            if not res.get("ok"):
+                err = res.get("error", "delete_failed")
+                code = 404 if err == "not_found" else 403
+                return jsonify({"base_ok": False, "base_error": err}), code
+            return jsonify({"base_ok": True, "drawing_id": did,
+                            "is_base": bool(res.get("is_base"))})
+
+        # /api/groups -------------------------------------------------------
+        # Group state for the topbar selector + token button (Stage 5e).
+        # Cache-only (no network): the lazy invite-code fetch is action=token.
+        def _groups_payload(app_):
+            """{active_id, groups:[{id,label,role,invite_code}], token}.
+            Викликати З main-потоку: label публічної групи — app.t
+            (локалізація, як у ui_manager._refresh_group_selector)."""
+            groups = []
+
+            def _public_label():
+                try:
+                    return app_.t("ui", "public")
+                except Exception:
+                    return "Public"
+
+            for gid, ginfo in (getattr(app_, "_cached_groups", {}) or {}).items():
+                if not isinstance(ginfo, dict):
+                    ginfo = {}
+                label = (_public_label() if gid == "public"
+                         else (ginfo.get("name") or gid))
+                groups.append({"id": gid, "label": label,
+                               "role": ginfo.get("role", ""),
+                               "invite_code": ginfo.get("invite_code", "")})
+            if not any(g["id"] == "public" for g in groups):
+                groups.insert(0, {"id": "public", "label": _public_label(),
+                                  "role": "member", "invite_code": ""})
+            active = getattr(app_, "active_group_id", "public")
+            token = None
+            if active and active != "public":
+                ginfo = (getattr(app_, "_cached_groups", {}) or {}).get(active)
+                if not isinstance(ginfo, dict):
+                    ginfo = {}
+                token = {"role": ginfo.get("role", ""),
+                         "code": ginfo.get("invite_code", "")}
+            return {"active_id": active, "groups": groups, "token": token}
+
+        @flask_app.get("/api/groups")
+        def api_groups_get():
+            import firebase_identity
+            try:
+                data = bridge.run_on_main(
+                    lambda: _groups_payload(bridge.app), timeout=10.0)
+            except Exception as e:
+                return jsonify({"error": str(e)}), 503
+            return jsonify({
+                "registered": bool(firebase_identity.is_registered()),
+                "connected": bool(firebase_identity.is_connected()),
+                **data,
+            })
+
+        @flask_app.post("/api/groups")
+        def api_groups_post():
+            import firebase_groups
+            import firebase_identity
+            d = request.get_json(silent=True) or {}
+            action = str(d.get("action") or "")
+            app_ = bridge.app
+            allowed = ("select", "create", "join", "manage_info", "kick",
+                       "delete_scheme", "delete_group", "token")
+            if action not in allowed:
+                return jsonify({"group_ok": False,
+                                "group_error": "bad_action"}), 400
+            if action != "select" and not firebase_identity.is_registered():
+                return jsonify({"group_ok": False,
+                                "group_error": "register_first"}), 403
+
+            def active_and_role():
+                """Officer gate — mirror of painting_palette manage dialog."""
+                active = getattr(app_, "active_group_id", None)
+                if not active or active == firebase_groups.PUBLIC_GROUP_ID:
+                    return None, None
+                ginfo = (getattr(app_, "_cached_groups", {}) or {}).get(active)
+                role = ginfo.get("role", "") if isinstance(ginfo, dict) else ""
+                return active, role
+
+            if action == "select":
+                gid = str(d.get("group_id") or "")
+                if not gid:
+                    return jsonify({"group_ok": False,
+                                    "group_error": "no_group_id"}), 400
+
+                def work_select():
+                    groups = getattr(app_, "_cached_groups", {}) or {}
+                    if gid != firebase_groups.PUBLIC_GROUP_ID \
+                            and gid not in groups:
+                        return {"error": "unknown_group"}
+                    # mirror ui_manager._on_group_select (group_id directly,
+                    # combobox lookup replaced by the validated id)
+                    app_.active_group_id = gid
+                    app_.settings["active_group"] = gid
+                    app_.save_settings()
+                    if hasattr(app_, "ui_mgr"):
+                        app_.ui_mgr._update_token_from_cache()
+                    if getattr(app_, "active_view", None) == "maps":
+                        if gid != firebase_groups.PUBLIC_GROUP_ID:
+                            app_._start_group_sync()
+                        else:
+                            app_._stop_group_sync()
+                        app_.map_mgr.load_map_list()
+                        pal = getattr(app_, "drawing_palette", None)
+                        if pal is not None:
+                            try:
+                                pal._refresh_linked_schemes_list()
+                            except Exception:
+                                pass
+                        # current map filtered out → first available
+                        # (mirror ui_manager.py:321-324)
+                        vals = list(app_.map_selector["values"] or [])
+                        cur = app_.map_var.get()
+                        if vals and (not cur or cur not in vals):
+                            app_.map_selector.current(0)
+                            app_.on_map_select()
+                    # gp — на main-потоку (label через app.t)
+                    return {"payload": bridge._paint_payload(),
+                            "gp": _groups_payload(app_)}
+
+                with bridge._paint_lock:
+                    try:
+                        res = bridge.run_on_main(work_select, timeout=15.0)
+                    except Exception as e:
+                        return jsonify({"group_ok": False,
+                                        "group_error": str(e)}), 503
+                if res.get("error"):
+                    return jsonify({"group_ok": False,
+                                    "group_error": res["error"]}), 404
+                bridge._last_payload = res["payload"]
+                return jsonify({"group_ok": True, "active_id": gid,
+                                **res.get("gp", {}),
+                                **res["payload"]})
+
+            if action == "create":
+                name = str(d.get("name") or "").strip()
+                desc = str(d.get("desc") or "").strip()
+                if len(name) < 2:
+                    return jsonify({"group_ok": False,
+                                    "group_error": "name_too_short"}), 400
+
+                def work_create():
+                    gid, code = firebase_groups.create_group(name, desc)
+                    if not gid:
+                        return {"error": code or "create_failed"}
+                    # Tk dialog calls only _refresh_group_selector (the cache
+                    # itself refreshes in _refresh_identity_bar) — web does
+                    # the full refresh so the new group appears immediately.
+                    if hasattr(app_, "ui_mgr"):
+                        app_.ui_mgr._refresh_identity_bar()
+                    pal = getattr(app_, "drawing_palette", None)
+                    if pal is not None:
+                        try:
+                            pal._refresh_linked_schemes_list()
+                        except Exception:
+                            pass
+                    return {"gid": gid, "code": code,
+                            "gp": _groups_payload(app_)}
+
+                with bridge._paint_lock:
+                    try:
+                        res = bridge.run_on_main(work_create, timeout=20.0)
+                    except Exception as e:
+                        return jsonify({"group_ok": False,
+                                        "group_error": str(e)}), 503
+                if res.get("error"):
+                    return jsonify({"group_ok": False,
+                                    "group_error": res["error"]}), 409
+                return jsonify({"group_ok": True, "gid": res["gid"],
+                                "code": res["code"],
+                                **res.get("gp", {})})
+
+            if action == "join":
+                code_in = str(d.get("code") or "").strip().upper()
+                if len(code_in) < 3:
+                    return jsonify({"group_ok": False,
+                                    "group_error": "Enter a valid invite code"}), 400
+
+                def work_join():
+                    gid, name = firebase_groups.join_group(code_in)
+                    if not gid:
+                        return {"error": name or "invalid_code"}
+                    if hasattr(app_, "ui_mgr"):
+                        app_.ui_mgr._refresh_identity_bar()
+                    pal = getattr(app_, "drawing_palette", None)
+                    if pal is not None:
+                        try:
+                            pal._refresh_linked_schemes_list()
+                        except Exception:
+                            pass
+                    return {"gid": gid, "name": name,
+                            "gp": _groups_payload(app_)}
+
+                with bridge._paint_lock:
+                    try:
+                        res = bridge.run_on_main(work_join, timeout=20.0)
+                    except Exception as e:
+                        return jsonify({"group_ok": False,
+                                        "group_error": str(e)}), 503
+                if res.get("error"):
+                    return jsonify({"group_ok": False,
+                                    "group_error": res["error"]}), 409
+                return jsonify({"group_ok": True, "gid": res["gid"],
+                                "name": res["name"],
+                                **res.get("gp", {})})
+
+            if action == "manage_info":
+                active, role = active_and_role()
+                if active is None:
+                    return jsonify({"group_ok": False,
+                                    "group_error": "not_active"}), 403
+                if role != "officer":
+                    return jsonify({"group_ok": False,
+                                    "group_error": "not_officer"}), 403
+                try:
+                    gd = firebase_groups.get_group_info(active)
+                except Exception as e:
+                    return jsonify({"group_ok": False,
+                                    "group_error": str(e)}), 503
+                if not gd:
+                    return jsonify({"group_ok": False,
+                                    "group_error": "no_info"}), 404
+                members = []
+                for muid, minfo in (gd.get("members") or {}).items():
+                    if not isinstance(minfo, dict):
+                        continue
+                    members.append({"uid": muid,
+                                    "nickname": minfo.get("nickname", "?"),
+                                    "role": minfo.get("role", "member")})
+                schemes = []
+                try:
+                    gs = firebase_groups.get_group_schemes(active) or {}
+                except Exception:
+                    gs = {}
+                import config as _cfg
+                for sid, sdata in sorted(
+                        gs.items(),
+                        key=lambda x: (x[1] or {}).get("updated_at", "")
+                        if isinstance(x[1], dict) else "",
+                        reverse=True):
+                    if not isinstance(sdata, dict):
+                        continue
+                    mid = sdata.get("map_id", "?")
+                    schemes.append({
+                        "sid": sid,
+                        "map_id": mid,
+                        "map_name": (sdata.get("map_name")
+                                     or _cfg.MAP_NAMES_EN.get(mid, mid)),
+                        "comment": (sdata.get("comment") or "")[:40],
+                        "updated": (sdata.get("updated_at") or "")[:10],
+                    })
+                return jsonify({
+                    "group_ok": True,
+                    "name": gd.get("name", "?"),
+                    "description": gd.get("description", ""),
+                    "invite_code": gd.get("invite_code", ""),
+                    "members": members,
+                    "schemes": schemes,
+                })
+
+            if action == "kick":
+                uid = str(d.get("uid") or "")
+                if not uid:
+                    return jsonify({"group_ok": False,
+                                    "group_error": "no_uid"}), 400
+                active, role = active_and_role()
+                if active is None or role != "officer":
+                    return jsonify({"group_ok": False,
+                                    "group_error": "not_officer"}), 403
+                ok = firebase_groups.leave_group(active, uid)
+                if not ok:
+                    return jsonify({"group_ok": False,
+                                    "group_error": "leave_failed"}), 500
+                return jsonify({"group_ok": True})
+
+            if action == "delete_scheme":
+                sid = str(d.get("sid") or "")
+                if not sid:
+                    return jsonify({"group_ok": False,
+                                    "group_error": "no_sid"}), 400
+                active, role = active_and_role()
+                if active is None or role != "officer":
+                    return jsonify({"group_ok": False,
+                                    "group_error": "not_officer"}), 403
+                ok = firebase_groups.delete_group_scheme(active, sid)
+                firebase_groups.invalidate_group_schemes_cache(active)
+                if not ok:
+                    return jsonify({"group_ok": False,
+                                    "group_error": "delete_failed"}), 500
+                return jsonify({"group_ok": True})
+
+            if action == "delete_group":
+                active, role = active_and_role()
+                if active is None:
+                    return jsonify({"group_ok": False,
+                                    "group_error": "not_active"}), 403
+                if role != "officer":
+                    return jsonify({"group_ok": False,
+                                    "group_error": "not_officer"}), 403
+
+                def work_delete_group():
+                    ok = firebase_groups.delete_group(active)
+                    if not ok:
+                        return {"error": "delete_failed"}
+                    # mirror painting_palette._show_manage_group_dialog's
+                    # _delete_group: refresh selector + linked list, stop
+                    # sync, active → Public, then the standard select flow
+                    if hasattr(app_, "ui_mgr"):
+                        app_.ui_mgr._refresh_identity_bar()
+                    pal = getattr(app_, "drawing_palette", None)
+                    if pal is not None:
+                        try:
+                            pal._refresh_linked_schemes_list()
+                        except Exception:
+                            pass
+                    app_._stop_group_sync()
+                    app_.active_group_id = firebase_groups.PUBLIC_GROUP_ID
+                    if hasattr(app_, "ui_mgr"):
+                        app_.ui_mgr._on_group_select()
+                    return {"payload": bridge._paint_payload(),
+                            "gp": _groups_payload(app_)}
+
+                with bridge._paint_lock:
+                    try:
+                        res = bridge.run_on_main(work_delete_group,
+                                                 timeout=20.0)
+                    except Exception as e:
+                        return jsonify({"group_ok": False,
+                                        "group_error": str(e)}), 503
+                if res.get("error"):
+                    return jsonify({"group_ok": False,
+                                    "group_error": res["error"]}), 500
+                bridge._last_payload = res["payload"]
+                return jsonify({"group_ok": True,
+                                **res.get("gp", {}),
+                                **res["payload"]})
+
+            if action == "token":
+                # lazy invite-code fetch — mirror ui_manager
+                # _update_token_from_cache (cache first, get_group_info
+                # only when the code is not cached yet)
+                active, role = active_and_role()
+                if active is None:
+                    return jsonify({"group_ok": False,
+                                    "group_error": "not_active"}), 403
+                if role != "officer":
+                    return jsonify({"group_ok": False,
+                                    "group_error": "not_officer"}), 403
+                groups = getattr(app_, "_cached_groups", {}) or {}
+                ginfo = groups.get(active)
+                if not isinstance(ginfo, dict):
+                    ginfo = {}
+                code = ginfo.get("invite_code", "")
+                if not code:
+                    try:
+                        gd = firebase_groups.get_group_info(active)
+                        code = (gd.get("invite_code", "") if gd else "")
+                        if code and isinstance(groups.get(active), dict):
+                            groups[active]["invite_code"] = code
+                    except Exception:
+                        code = ""
+                if not code:
+                    return jsonify({"group_ok": False,
+                                    "group_error": "no_code"}), 404
+                return jsonify({"group_ok": True, "code": code})
+
+            return jsonify({"group_ok": False,
+                            "group_error": "bad_action"}), 400
+
         # /api/paint/display_list?map_id= ----------------------------------
         @flask_app.get("/api/paint/display_list")
         def api_display_list():
@@ -1508,6 +2006,9 @@ class Bridge:
                             app_, pal, d.get("value") or {})
                     elif action == "scheme_load":
                         extra = bridge._scheme_load_web(
+                            app_, pal, d.get("value") or {})
+                    elif action == "linked_hide":
+                        extra = bridge._linked_hide_web(
                             app_, pal, d.get("value") or {})
                     else:
                         raise ValueError(f"bad action {action}")

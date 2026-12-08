@@ -145,6 +145,10 @@
       st.tool = p.palette.tool || null;
       st.selAll = !!p.palette.select_all;
     }
+    /* Stage 5e: linked-схеми активної групи (hide/show-список у палітрі) */
+    if (p.linked !== undefined && window.UIRenderLinked) {
+      window.UIRenderLinked(p.linked);
+    }
     var rendered = false;
     if (st && p.moved) {
       /* slim-дельта руху елемента (04.12.2026): патчимо лише переміщені
@@ -663,10 +667,12 @@
     } catch (_) { /* SSE недоступний — HTTP-відповідей досить */ }
   })();
 
-  /* Етап 5a: схеми (save/load/new) керуються з app.js через цей API */
+  /* Етап 5a: схеми (save/load/new) керуються з app.js через цей API;
+     Етап 5e: refreshMapSel — ресинк комбо мап після зміни групи/режиму */
   window.PaintUI = {
     sendPalette: sendPalette,
     sendKey: sendKey,
     applyPaint: applyPaint,
+    refreshMapSel: refreshMapSel,
   };
 })();

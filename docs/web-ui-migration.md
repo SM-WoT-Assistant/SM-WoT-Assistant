@@ -495,6 +495,44 @@ web_bridge `_apply_endpoint` (undo формату "move", `painter.py` diff=0;
 - Далі: 5e base-схеми (Make/Restore/Delete base), групи в UI
   (create/join/manage, invite token), linked schemes hide/show, далі Етап 6.
 
+**5e (виконано 08.12.2026) — BASE SCHEMES + GROUPS + LINKED.**
+- **Ядра (поведінка Tk без змін):** `WotAssistantHQ._scheme_delete_core(drawing_id)`
+  — widget-free тіло видалення (гвард `base_admin_required` для base-схем
+  не-адміном, `not_found`, cleanup `_editing_scheme`/`last_selected_scheme`,
+  admin+base → RTDB delete-потік); Tk `_delete_scheme_from_context` загортає
+  це ядро з confirm-діалогом. `main._toggle_scheme_base` (admin-only +
+  RTDB sync) вже існував — bridge викликає його напряму. Автозавантаження
+  base-схем лишилось у Tk-обгортці (ядро без діалогів — невидимий Tk-діалог
+  не блокує web-потік, #2274).
+- **Bridge:** `GET /api/paint/base_info?drawing_id=` (200 `{found: False}`
+  для невідомого id — UI-дружній формат, 400 без id, прапорець `admin`);
+  `POST /api/paint/base {action: toggle|delete}` — toggle → 403
+  `admin_required` для не-адміна (дзеркало `main._toggle_scheme_base`),
+  delete через `_scheme_delete_core`; `GET/POST /api/groups` — state
+  (active_id/groups/token, кеш без мережі; label публічної групи через
+  `app.t` на головному потоці), `select` → 404 `unknown_group`, усі мутації
+  (create/join/manage_info/kick/delete_group/delete_scheme/token) → 403
+  `register_first` без identity; дія `linked_hide` у palette-whitelist;
+  `linked` додано у paint-payload.
+- **UI:** секція Base у палітрі — `baseInfo` (інфо-рядок «base scheme: …» /
+  «admin only») + MAKE BASE + DELETE з confirm-модалкою; кнопка toggle
+  disabled коли не адмін. Секція Group — `btnGroupCreate` / `btnGroupJoin` /
+  `btnGroupManage` → модалки (create: name+desc; join: invite-код з
+  клієнтською валідацією ≥3 символів; manage: ролі/інвіт-токен/leave через
+  `renderManageBody`). `groupSel` (Public + твої групи) change → select;
+  token-кнопка ховається на Public (`btn.hidden`, як Tk); linked-список
+  рендериться з `linked` та перемикає hide/show через `linked_hide`;
+  `refreshBaseInfo` після `loadSchemes`, `loadGroups` при boot.
+- **Гейт:** `test_stage5e.py` **68 PASS / 0 FAIL / 0 SKIP** — статика
+  (AST 3 py + node --check 3 js), живий HTTP на temp APPDATA (groups
+  state/select/403-гварди ×7 + base round-trip: dummy `admin_settings.json`
+  → admin=True → make → delete; D3 sha реальних файлів), живий JS UI E2E
+  через pywebview (селектор/Public/token, base info + confirm-cancel,
+  create/join валідація в модалці, manage → `group:` без модалки, linked).
+  Регресії: 5d 49/49, 5c 41/0/1 SKIP, 5b 53/53, 5a 68/68, 4b 112/112,
+  2 65/65, 4a PASS, coords 14/14.
+- Далі: Етап 6 (SETUP view).
+
 ### Етап 6 — SETUP view (`stats_ai.py`)
 Плиткова сітка, фільтри tier/class/nation, пошук із debounce 500ms, популярні танки tier 8–11, детальна картка з TTH/екіпіруванням/екіпажем; іконки віддає сервер із `extracted_icons/**`.
 

@@ -2,6 +2,33 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 08.12.2026
+
+- **Етап 5e веб-UI: BASE SCHEMES (make/delete) + GROUPS (create/join/manage) + LINKED.**
+  Ядра: `main._scheme_delete_core` — widget-free тіло видалення схеми
+  (гвард `base_admin_required` для base не-адміном, `not_found`, cleanup
+  `_editing_scheme`/`last_selected_scheme`, admin+base → RTDB delete-потік);
+  Tk `_delete_scheme_from_context` загортає ядро; `main._toggle_scheme_base`
+  (admin-only + RTDB sync) вже існував — bridge викликає його напряму;
+  авто-завантаження base-схем лишилось у Tk-обгортці (ядро без діалогів,
+  #2274). Bridge: `GET /api/paint/base_info?drawing_id=` (200 `{found:False}`
+  для невідомого, 400 без id, прапорець `admin`), `POST /api/paint/base
+  {action: toggle|delete}` (toggle → 403 admin_required; delete через
+  `_scheme_delete_core`), `GET/POST /api/groups` (state: active_id/groups/
+  token, кеш без мережі; `select` → 404 unknown_group; усі мутації → 403
+  register_first без identity), дія `linked_hide` у palette-whitelist,
+  `linked` у paint-payload. UI: секція Base (baseInfo + MAKE BASE + DELETE
+  з confirm-модалкою; toggle disabled коли не адмін), секція Group
+  (Create/Join/Manage-модалки: name+desc, invite-код ≥3, ролі/інвіт/leave),
+  `groupSel` change → select, token-кнопка ховається на Public (`btn.hidden`),
+  linked-список з hide/show, `refreshBaseInfo`/`loadGroups`.
+  Гейт: **test_stage5e.py 68 PASS / 0 FAIL / 0 SKIP** (статика AST+node;
+  живий HTTP temp APPDATA: groups-стейт/select/7×403-гварди + base round-trip
+  через dummy `admin_settings.json` → admin=True → make → delete; живий JS
+  UI E2E: селектор/token/base confirm/create+join валідація/manage/linked;
+  D3 sha). Регресії: 5d 49/49, 5c 41/0/1 SKIP, 5b 53/53, 5a 68/68,
+  4b 112/112, 2 65/65, 4a PASS, coords 14/14.
+
 ## 07.12.2026
 
 - **Етап 5d веб-UI: PUBLISH MAP / PUBLISH ALL (публічна + групова).**

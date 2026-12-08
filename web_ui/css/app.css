@@ -274,6 +274,23 @@ input[type="range"] { width: 100%; accent-color: var(--acc); cursor: pointer; }
 #btnAll { font-family: Arial, sans-serif; font-size: 10px; font-weight: bold; letter-spacing: .5px; }
 
 #linked { font-size: 11px; padding: 3px 2px; }
+/* Stage 5e: рядки linked-схем у палітрі + members/schemes у manage-діалозі */
+.lrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  padding: 2px 0;
+}
+.lrow span {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lrow input[type="checkbox"] { margin: 0; flex: 0 0 auto; }
+.lrow .mini { flex: 0 0 auto; }
+.lrow.hid { opacity: .45; }
 #palStatus {
   color: var(--acc);
   font-size: 11px;
