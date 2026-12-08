@@ -443,26 +443,27 @@ body.v_ai #palette, body.v_ai #bottom { display: none; }
 
 #tiles { grid-template-columns: repeat(auto-fill, 260px); justify-content: center; gap: 14px; padding: 12px 14px 20px; }
 .tile {
-  flex-direction: column; gap: 5px; cursor: pointer;
-  aspect-ratio: 1 / 1; padding: 9px; position: relative;
+  flex-direction: column; gap: 3px; cursor: pointer;
+  aspect-ratio: 1 / 1; padding: 4px; position: relative;
 }
 .tile:hover { border-color: var(--acc); }
 .tile.prem .tname { color: #ffcc55; }
-.tile .tmeta { display: flex; align-items: center; gap: 6px; width: 100%; }
+.tile .tmeta { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; }
 .tile .tflag {
-  display: inline-block; width: 26px; height: 17px;
+  display: inline-block; width: 52px; height: 34px;
   background-size: contain; background-repeat: no-repeat; background-position: center;
 }
-.tile .troman { font-weight: bold; color: var(--fg); font-size: 13px; }
-.tile .tcls { margin-left: auto; font-family: "XVMSymbol"; font-size: 18px; color: #aaaaaa; }
+.tile .troman { font-weight: bold; color: var(--fg); font-size: 26px; line-height: 1; }
+.tile .tcls { margin-left: auto; font-family: "XVMSymbol"; font-size: 36px; color: #aaaaaa; }
 .tile .ticonwrap { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; min-height: 0; width: 100%; overflow: hidden; }
-/* кроп прозорих полів PNG (верх 48-90px / низ 7-39px): танк піднятий на
-   висоту напису, без «повітря» над ним; бокс 163px під квадрат 260
-   (4 плитки в ряд при мінімальному вікні ~1120px) */
-.tile .ticon { width: 100%; height: 163px; object-fit: cover; object-position: center 89%; }
+/* бокс танка 250x190: JS вписує alpha-bbox іконки (contain) — танк
+   максимальний, без обрізання; .cover — фолбек без crop-даних */
+.tile .ticonbox { position: relative; width: 100%; height: 190px; overflow: hidden; }
+.tile .ticon { position: absolute; }
+.tile .ticon.cover { left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 89%; }
 .tile .tname {
   font-size: 14px; color: var(--fg); text-align: center; line-height: 1.25;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%;
 }
 .tempty { grid-column: 1 / -1; text-align: center; color: var(--dim); padding: 40px 0; letter-spacing: 2px; }
 

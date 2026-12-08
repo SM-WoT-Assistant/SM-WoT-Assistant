@@ -114,15 +114,39 @@ function renderSetupTiles(d) {
     const flag = it.flag
       ? '<span class="tflag" style="background-image:url(/api/icons/' + s6esc(it.flag) + ')"></span>'
       : '<span class="tflag"></span>';
-    const icon = it.icon
-      ? '<img class="ticon" src="/api/icons/' + s6esc(it.icon) + '" alt="" onerror="this.remove()">'
-      : "";
+    let iconHtml = "";
+    if (it.icon) {
+      const c = it.crop;
+      if (c && (1 - c.l - c.r) > 0.02 && (1 - c.t - c.b) > 0.02) {
+        /* alpha-bbox: видимий танк вписується в бокс 250x190 (contain),
+           без обрізання самого танка; бокс = контент плитки 260 */
+        const Wc = 250, Hc = 190;
+        const vw = 1 - c.l - c.r;
+        const vh = 1 - c.t - c.b;
+        const r = (vw * 380) / (vh * 304);      /* пропорції джерела 380x304 */
+        let dispW, dispH;
+        if (r * Hc > Wc) { dispW = Wc; dispH = Wc / r; }
+        else { dispH = Hc; dispW = Hc * r; }
+        const imgW = dispW / vw;
+        const imgH = dispH / vh;
+        const left = (Wc - dispW) / 2 - c.l * imgW;
+        const top = (Hc - dispH) / 2 - c.t * imgH;
+        iconHtml = '<div class="ticonbox"><img class="ticon" src="/api/icons/'
+          + s6esc(it.icon) + '" style="left:' + left.toFixed(1) + "px;top:"
+          + top.toFixed(1) + "px;width:" + imgW.toFixed(1) + "px;height:"
+          + imgH.toFixed(1) + 'px" onerror="this.parentNode.remove()"></div>';
+      } else {
+        iconHtml = '<div class="ticonbox"><img class="ticon cover" '
+          + 'src="/api/icons/' + s6esc(it.icon)
+          + '" onerror="this.parentNode.remove()"></div>';
+      }
+    }
     el.innerHTML =
       '<div class="tmeta">' + flag +
         '<span class="troman">' + s6esc(it.roman) + "</span>" +
         '<span class="tcls">' + s6esc(glyphs[it.cls] || it.cls) + "</span>" +
       "</div>" +
-      '<div class="ticonwrap">' + icon + "</div>" +
+      '<div class="ticonwrap">' + iconHtml + "</div>" +
       '<div class="tname">' + s6esc(it.name) + "</div>";
     el.addEventListener("click", () => setupOpenTank(it.tag));
     wrap.appendChild(el);

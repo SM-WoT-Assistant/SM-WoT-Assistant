@@ -1022,6 +1022,34 @@ class StatsAI:
                 return p
         return None
 
+    def _tile_icon_crop(self, rel):
+        """Alpha-bbox іконки → частки прозорих полів {l,t,r,b} (0..1) для
+        web-плиток: JS вписує видимий танк у бокс без обрізання (Stage 6,
+        08.12.2026). Кеш у пам'яті за rel; None (немає іконки/помилка) → JS
+        робить cover-фолбек."""
+        if not rel:
+            return None
+        cache = getattr(self, "_tile_crop_cache", None)
+        if cache is None:
+            cache = self._tile_crop_cache = {}
+        if rel in cache:
+            return cache[rel]
+        crop = None
+        try:
+            from PIL import Image
+            path = os.path.join(_DATA_DIR, "extracted_icons", rel)
+            img = Image.open(path).convert("RGBA")
+            bbox = img.split()[3].getbbox()
+            if bbox:
+                w, h = img.size
+                l, t, r, b = bbox
+                crop = {"l": l / w, "t": t / h,
+                        "r": (w - r) / w, "b": (h - b) / h}
+        except Exception:
+            crop = None
+        cache[rel] = crop
+        return crop
+
     def get_composite_icon(self, tag, nation, size=(170, 120)):
         cache_key = f"{tag}_v5_{size[0]}x{size[1]}"
         if cache_key in self.composite_cache: return self.composite_cache[cache_key]
@@ -2191,6 +2219,7 @@ class StatsAI:
             roman = roman_tiers[tier_num - 1] if 1 <= tier_num <= 11 else str(tier_num)
             nation = data.get("nation", "")
             raw_name = self._get_clean_tank_name(tag, data)
+            icon_rel = self._resolve_tank_icon_rel(tag, nation)
             out.append({
                 "tag": tag,
                 "name": self._tile_display_name(raw_name, data.get("name", tag)),
@@ -2199,7 +2228,8 @@ class StatsAI:
                 "cls": str(data.get("class", "")).upper(),
                 "nation": nation,
                 "prem": bool(data.get("is_premium", False)),
-                "icon": self._resolve_tank_icon_rel(tag, nation),
+                "icon": icon_rel,
+                "crop": self._tile_icon_crop(icon_rel),
                 "flag": self._resolve_flag_rel(nation),
             })
         return {

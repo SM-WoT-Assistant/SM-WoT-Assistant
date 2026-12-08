@@ -296,6 +296,24 @@ def section_live_http() -> None:
             check("tiles roman valid",
                   it0.get("roman") in [x["roman"] for x in tiers]
                   or bool(it0.get("roman")), str(it0.get("roman")))
+            # alpha-bbox crop для максимального танка без обрізання
+            crop_ok = True
+            crop_n = 0
+            for it in (items or [])[:10]:
+                if not it.get("icon"):
+                    continue
+                cr = it.get("crop")
+                crop_n += 1
+                if not (isinstance(cr, dict) and all(
+                        isinstance(cr.get(k), (int, float))
+                        and 0 <= cr.get(k, -1) < 1
+                        for k in ("l", "t", "r", "b"))
+                        and cr.get("l", 1) + cr.get("r", 1) < 1
+                        and cr.get("t", 1) + cr.get("b", 1) < 1):
+                    crop_ok = False
+                    break
+            check("tiles crop fractions", crop_n > 0 and crop_ok,
+                  f"n={crop_n} ok={crop_ok}")
 
         # --- search / tier / class / nation / empty --------------------
         tag0 = items[0]["tag"] if items else "105_germany"
@@ -455,6 +473,18 @@ window.__e2e_6 = { done: false, steps: {} };
       search.dispatchEvent(new Event("input", { bubbles: true }));
       E.tiles_back = await wait(function () { return tileCount() > 0; }, 5000);
     }
+
+    /* d3b: геометрія плитки (260 квадрат, бокс 190, meta x2, напис 1 рядок) */
+    var t1 = document.querySelector("#tiles .tile");
+    var tb = t1 ? t1.querySelector(".ticonbox") : null;
+    E.box_h = tb ? Math.round(tb.getBoundingClientRect().height) : 0;
+    E.tile_square = !!t1 && Math.abs(t1.clientHeight - t1.clientWidth) <= 1;
+    var nm = t1 ? t1.querySelector(".tname") : null;
+    E.name_nowrap = !!nm && getComputedStyle(nm).whiteSpace === "nowrap";
+    var fl = t1 ? t1.querySelector(".tflag") : null;
+    E.flag_w = fl ? Math.round(fl.getBoundingClientRect().width) : 0;
+    var ic = t1 ? t1.querySelector(".ticon") : null;
+    E.icon_in_box = !!ic && !!tb && tb.contains(ic);
 
     /* d4: tile -> detail (hero + TTH + crew), back -> grid.
        ВАЖЛИВО: перевіряємо COMPUTED display, а не властивість .hidden —
@@ -622,6 +652,16 @@ def section_live_js_ui() -> None:
               st.get("tiles_gone_on_empty") is True, str(st))
         check("JS UI: tiles back after clear",
               st.get("tiles_back") is True, str(st))
+        check("JS UI: icon box 190px", st.get("box_h") == 190,
+              str(st.get("box_h")))
+        check("JS UI: tile stays square",
+              st.get("tile_square") is True, str(st))
+        check("JS UI: name single line",
+              st.get("name_nowrap") is True, str(st))
+        check("JS UI: flag twice bigger",
+              (st.get("flag_w") or 0) >= 50, str(st.get("flag_w")))
+        check("JS UI: icon inside box",
+              st.get("icon_in_box") is True, str(st))
 
         check("JS UI: tile clickable", st.get("tile0") is True, str(st))
         check("JS UI: detail opened", st.get("detail_open") is True, str(st))
