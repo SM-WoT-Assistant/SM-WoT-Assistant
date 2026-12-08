@@ -441,7 +441,7 @@ body.v_ai #palette, body.v_ai #bottom { display: none; }
   background-size: contain; background-repeat: no-repeat; background-position: center;
 }
 
-#tiles { grid-template-columns: repeat(auto-fill, 300px); justify-content: center; gap: 14px; padding: 12px 14px 20px; }
+#tiles { grid-template-columns: repeat(auto-fill, 260px); justify-content: center; gap: 14px; padding: 12px 14px 20px; }
 .tile {
   flex-direction: column; gap: 5px; cursor: pointer;
   aspect-ratio: 1 / 1; padding: 9px; position: relative;
@@ -457,8 +457,9 @@ body.v_ai #palette, body.v_ai #bottom { display: none; }
 .tile .tcls { margin-left: auto; font-family: "XVMSymbol"; font-size: 18px; color: #aaaaaa; }
 .tile .ticonwrap { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; min-height: 0; width: 100%; overflow: hidden; }
 /* кроп прозорих полів PNG (верх 48-90px / низ 7-39px): танк піднятий на
-   висоту напису, без «повітря» над ним; бокс 191px під квадрат 300 */
-.tile .ticon { width: 100%; height: 191px; object-fit: cover; object-position: center 89%; }
+   висоту напису, без «повітря» над ним; бокс 163px під квадрат 260
+   (4 плитки в ряд при мінімальному вікні ~1120px) */
+.tile .ticon { width: 100%; height: 163px; object-fit: cover; object-position: center 89%; }
 .tile .tname {
   font-size: 14px; color: var(--fg); text-align: center; line-height: 1.25;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
