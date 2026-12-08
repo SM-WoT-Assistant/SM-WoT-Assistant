@@ -531,10 +531,51 @@ web_bridge `_apply_endpoint` (undo формату "move", `painter.py` diff=0;
   create/join валідація в модалці, manage → `group:` без модалки, linked).
   Регресії: 5d 49/49, 5c 41/0/1 SKIP, 5b 53/53, 5a 68/68, 4b 112/112,
   2 65/65, 4a PASS, coords 14/14.
-- Далі: Етап 6 (SETUP view).
+- Далі: Етап 6 (SETUP view) — **виконано 08.12.2026** (див. секцію 6 нижче).
+
+**6 (виконано 08.12.2026) — SETUP view: плитки + фільтри + детальна картка.**
+- **Ядра `stats_ai` (D2):** резолвери `_resolve_tank_icon_rel` (6 кандидатів,
+  bare-файл від `extracted_icons/` — паритет з Tk-join у `get_composite_icon`),
+  `_resolve_flag_rel` (clean_nations → nations fallback; повертає forward-slash
+  rel, бо бекслеш `os.path.join` ламав CSS `url()` — іконка прапорця),
+  `_resolve_tth_icon_rel` (`tth/<name>` forward-slash; спільний для Tk
+  `get_tth_icon` і web). `_build_tth_rows` — спільне ядро рядків ТТХ
+  (Tk-деталка і `/api/setup/tank`). `_build_setup_data` — повна картка
+  (roman/cls/nation/prem/icon/flag/tth_rows + equipment×2 + consumables×2 +
+  ammo + crew + field_mods + sections-метки з `.mo`). `_compute_crew_slots` /
+  `_compute_field_mods` — widget-free тіла Tk-рендеру (Tk-обгортки викликають
+  їх). `_get_tile_display_name` — спільна обрізка назви плитки. Додаткові
+  параметри `_collect_filtered_items(search_q, tier, cls, nation)` — Tk-виклик
+  без аргументів незмінний. Константи `ROMAN_TIERS`/`NATION_FILTERS`/
+  `CLASS_FILTERS`/`TILE_GLYPH` + `collect_filters_json`/`collect_tiles_json`/
+  `collect_tank_detail_json` — усі тексти фільтрів з `.mo`.
+- **Bridge:** `POST /api/view {view}` (виділено з патерну show_view, 400
+  `unknown_view`), `GET /api/setup/tiles` (пошук за tag+назвою casefold,
+  tier int 1..11, cls/нормалізація; порожній пошук → `empty_msg`),
+  `GET /api/setup/tank/<tag>` (повна деталка), `/api/icons/<path>` розширено
+  на корінь `extrated_icons/` (історичний корінь танкових іконок, #2276).
+- **UI:** `#setupView data-view="ai_stats"` — пошук (Enter і кнопка —
+  сервер-драйвер, debounce 500ms НЕ використовується), фільтри-кнопки tier
+  (римські) / class (XVM-гліфи XVMSymbol, `TILE_GLYPH`) / nation (прапорці
+  через `/api/icons`), плитки-плитки (CSS-композит: іконка + римський tier +
+  прапор + гліф + назва, прем золотом, `onerror` → fallback-гліф), детальна
+  картка (⌂ назад, плитка, ТТХ-грид, секції Екіпірування/Боєкомплект/Екіпаж/
+  Field mods). `activateView()` перемикає `.view` по `data-view` + ховає
+  `#palette`/`#bottom` у ai_stats (паритет з Tk), vbtn-перемикачі шлють
+  `/api/view` через SSE-подію `view`. Танкові іконки — `<img onerror>` фолбек.
+- **Гейт:** `test_stage6_setup.py` **94 PASS / 0 FAIL / 0 SKIP** — статика
+  (AST + node --check), живий HTTP temp APPDATA (фільтри 11/5/11, плитки +
+  тайлові фільтри + пошук, повна деталка, icons 200 + traversal×2, view
+  switch + D3 sha), живий JS E2E (фільтри/пошук/порожній стан/клік → деталка
+  → back → перемикання видів + D3), Tk-смоук на temp APPDATA (`disable_
+  startup_splash=true` — синхронний `setup_ui` замість `after(120)`; реальна
+  `_finish_tank_detail` після `active_tank=tag`; JSON-ядра рівні web-відповіді).
+  Регресії: 5d 49/49, 5c 41/0/1 SKIP, 5b 53/53, 5a 68/68, 4b 112/112,
+  2 65/65, 4a PASS, coords 14/14.
+- Далі: Етап 7 (діалоги/F1/identity/settings/splash/auto-update).
 
 ### Етап 6 — SETUP view (`stats_ai.py`)
-Плиткова сітка, фільтри tier/class/nation, пошук із debounce 500ms, популярні танки tier 8–11, детальна картка з TTH/екіпіруванням/екіпажем; іконки віддає сервер із `extracted_icons/**`.
+(виконано — див. секцію 6 вище; цей блок лишено як якір для індексу)
 
 ### Етап 7 — Решта
 Діалоги (`dialog_utils`), F1-довідка, identity bar + реєстрація, групи + 60с синк, налаштування, splash, auto-update.

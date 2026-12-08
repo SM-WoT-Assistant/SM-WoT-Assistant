@@ -48,16 +48,19 @@
       </div>
     </div>
 
-    <!-- SETUP view (Stage 6 fills the tiles: tanks, TTH, builds) -->
+    <!-- SETUP view (Stage 6: tiles, filters, detail from /api/setup/*) -->
     <div id="setupView" class="view" data-view="ai_stats">
-      <div id="tiles">
-        <div class="tile">Stage 6</div>
-        <div class="tile">tank tiles</div>
-        <div class="tile">search + filters</div>
-        <div class="tile">popular</div>
-        <div class="tile">TTH / equipment</div>
-        <div class="tile">crew builds</div>
+      <div id="setupTop">
+        <button id="btnSetupBack" class="tb" hidden title="back to tiles">&#x2302; back</button>
+        <input id="tankSearch" type="text" autocomplete="off" placeholder="Search...">
       </div>
+      <div id="setupFilters">
+        <div class="frow" id="tierRow"></div>
+        <div class="frow" id="classRow"></div>
+        <div class="frow" id="nationRow"></div>
+      </div>
+      <div id="tiles"></div>
+      <div id="tankDetail" hidden></div>
     </div>
 
     <!-- RIGHT VERTICAL PALETTE, EXPANDING SECTIONS -->
@@ -218,5 +221,6 @@
 <script src="/js/app.js"></script>
 <script src="/js/mapview.js"></script>
 <script src="/js/paint.js"></script>
+<script src="/js/setup.js"></script>
 </body>
 </html>

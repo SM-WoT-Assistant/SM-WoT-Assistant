@@ -4,6 +4,42 @@
 
 ## 08.12.2026
 
+- **Етап 6 веб-UI: SETUP view (плитки танків + фільтри + детальна картка).**
+  Ядра `stats_ai` (D2 — логіка в Python, JS рендерить): резолвери
+  `_resolve_tank_icon_rel` (6 кандидатів, bare-файл від `extracted_icons/` —
+  паритет з Tk-join), `_resolve_flag_rel` (clean_nations → nations fallback,
+  повертає forward-slash rel — бекслеш ламав CSS `url()`), `_resolve_tth_icon_rel`
+  (`tth/<name>` forward-slash); `_build_tth_rows` (спільне ядро Tk-деталки і
+  web, 22+ рядки ТТХ); `_build_setup_data` (tag/name/roman/cls/nation/prem/
+  icon/flag + tth_rows + equipment×2 + consumables×2 + ammo + crew + field_mods
+  + sections-метки з `.mo`); `_compute_crew_slots`/`_compute_field_mods`
+  (widget-free тіла Tk-рендеру екіпажу/модів); `_get_tile_display_name` (спільна
+  обрізка назви плитки); `_collect_filtered_items` отримав опціональні параметри
+  `(search_q, tier, cls, nation)` (Tk-виклик без аргументів не змінений);
+  константи `ROMAN_TIERS`/`NATION_FILTERS`/`CLASS_FILTERS`/`TILE_GLYPH` +
+  `collect_filters_json`/`collect_tiles_json`/`collect_tank_detail_json`
+  (усі фільтри з `.mo`, без хардкоду). Bridge: `POST /api/view`
+  (`show_view` у кореневому потоці, 400 unknown_view),
+  `GET /api/setup/tiles` (пошук за tag+назвою, tier 1..11 int, cls/нормалізація,
+  `_mo_label`-порожній пошук → empty_msg), `GET /api/setup/tank/<tag>` (повна
+  деталка), `/api/icons` розширено на `extrated_icons/` (історичний корінь
+  танкових іконок, #2276). UI: `#setupView` (data-view=ai_stats) — пошук
+  (Enter → пошук, кнопка), фільтри-кнопки tier (римські) / class (XVM-гліфи
+  XVMSymbol) / nation (прапорці через `/api/icons`), плитки (CSS-композит:
+  іконка + римський tier + прапор + гліф + назва, прем — золотом, onerror→fallback),
+  детальна картка (⌂ назад, плитка, ТТХ-грид, секції Екіпірування/Боєкомплект/
+  Екіпаж/Field mods), `activateView` перемикає `.view` по `data-view` + ховає
+  `#palette`/`#bottom` у ai_stats (паритет з Tk), vbtn-перемикачі тепер шлють
+  `/api/view` через SSE-подію `view`. Гейт: **test_stage6_setup.py 94 PASS /
+  0 FAIL / 0 SKIP** (статика AST+node; живий HTTP temp APPDATA: фільтри,
+  плитки+тайлові фільтри, повна деталка, icons 200+traversal, view-switch+D3;
+  живий JS E2E: фільтри/пошук/порожній стан/клік→деталка→back→перемикання
+  видів; Tk-смоук на temp APPDATA з `disable_startup_splash=true` — синхронний
+  `setup_ui` замість `after(120)`, реальна `_finish_tank_detail` після
+  `active_tank=tag`, JSON-ядра рівні результ-у web). Регресії: 5d 49/49,
+  5c 41/0/1 SKIP, 5b 53/53, 5a 68/68, 4b 112/112, 2 65/65, 4a PASS,
+  coords 14/14.
+
 - **Етап 5e веб-UI: BASE SCHEMES (make/delete) + GROUPS (create/join/manage) + LINKED.**
   Ядра: `main._scheme_delete_core` — widget-free тіло видалення схеми
   (гвард `base_admin_required` для base не-адміном, `not_found`, cleanup

@@ -9,13 +9,29 @@ const statusEl = $("#palStatus");
 function setStatus(s) { statusEl.textContent = s; }
 
 /* ---------------- view tabs (SETUP / MAPS) ---------------- */
+let curView = "maps";
 function activateView(view) {
+  curView = view;
   $$(".vbtn").forEach(b => b.classList.toggle("on", b.dataset.view === view));
   $$(".view").forEach(v => v.classList.toggle("on", v.dataset.view === view));
+  /* Stage 6: ховаємо палітру/статус-бар у SETUP (паритет із Tk ai_frame) */
+  document.body.classList.toggle("v_ai", view === "ai_stats");
+  if (view === "ai_stats" && typeof window.setupOnShow === "function") window.setupOnShow();
 }
 $$(".vbtn").forEach(b => b.addEventListener("click", () => {
-  activateView(b.dataset.view);
+  const v = b.dataset.view;
+  const changed = v !== curView;
+  activateView(v);
   setStatus("view: " + b.textContent);
+  if (!changed) return;
+  /* Stage 6: серверний стан (show_view → SSE "view" → activateView) */
+  fetch("/api/view", { method: "POST", headers: { "Content-Type": "application/json" },
+                       body: JSON.stringify({ name: v }) })
+    .then(r => { if (!r.ok) {
+      return r.json().catch(() => ({}))
+        .then(d => setStatus("view error: " + ((d && d.error) || r.status)));
+    } })
+    .catch(() => setStatus("bridge offline"));
 }));
 
 /* ---------------- palette: tool buttons (single active) ---------------- */

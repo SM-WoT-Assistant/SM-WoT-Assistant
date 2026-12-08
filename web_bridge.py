@@ -1770,6 +1770,65 @@ class Bridge:
             return jsonify({"group_ok": False,
                             "group_error": "bad_action"}), 400
 
+        # /api/view (Stage 6) ----------------------------------------------
+        # Перемикання вью: тільки Tk show_view на головному потоці — він сам
+        # випромінює SSE "view" (ui_manager.show_view → emit), JS лишає слухача.
+        @flask_app.post("/api/view")
+        def api_view():
+            d = request.get_json(silent=True) or {}
+            name = str(d.get("name") or "")
+            if name not in ("maps", "ai_stats"):
+                return jsonify({"ok": False, "error": "bad_view"}), 400
+            app_ = bridge.app
+            try:
+                bridge.run_on_main(lambda: app_.ui_mgr.show_view(name))
+            except Exception as e:
+                return jsonify({"ok": False, "error": str(e)}), 503
+            return jsonify({"ok": True, "name": name})
+
+        # /api/setup/filters (Stage 6) --------------------------------------
+        # Дані рядків фільтрів SETUP — ті самі модульні константи, що будують
+        # Tk-кнопки (stats_ai.build_ai_ui): Tier (римські), Class, Nation+flag.
+        @flask_app.get("/api/setup/filters")
+        def api_setup_filters():
+            try:
+                return jsonify(bridge.app.stats_ai_module.collect_filters_json())
+            except Exception as e:
+                return jsonify({"error": str(e)}), 503
+
+        # /api/setup/tiles?search=&tier=&class=&nation= (Stage 6) ------------
+        # Плитки SETUP: фільтри/популярні танки/обрізка назв — ядро
+        # stats_ai.collect_tiles_json (ті самі дані, що й Tk-грід).
+        # Чисті читання даних → Flask-потік (патерн /api/schemes).
+        @flask_app.get("/api/setup/tiles")
+        def api_setup_tiles():
+            def _csv(key):
+                raw = request.args.get(key, "") or ""
+                return [x.strip() for x in raw.split(",") if x.strip()]
+            try:
+                payload = bridge.app.stats_ai_module.collect_tiles_json(
+                    search_q=request.args.get("search", "") or "",
+                    tiers=_csv("tier"),
+                    classes=_csv("class"),
+                    nations=_csv("nation"),
+                )
+            except Exception as e:
+                return jsonify({"error": str(e)}), 503
+            return jsonify(payload)
+
+        # /api/setup/tank/<tag> (Stage 6) -----------------------------------
+        # Повна деталка танка (ТТХ, екіпірування, боєкомплект, екіпаж, field mods).
+        # _collect_tank_data будує PhotoImage → обов'язково головний потік.
+        @flask_app.get("/api/setup/tank/<tag>")
+        def api_setup_tank(tag):
+            app_ = bridge.app
+            try:
+                payload = bridge.run_on_main(
+                    lambda: app_.stats_ai_module.collect_tank_detail_json(tag))
+            except Exception as e:
+                return jsonify({"error": str(e)}), 503
+            return jsonify(payload)
+
         # /api/paint/display_list?map_id= ----------------------------------
         @flask_app.get("/api/paint/display_list")
         def api_display_list():
@@ -2091,10 +2150,17 @@ class Bridge:
             return jsonify({"ok": True})
 
         # /api/icons/<path> ------------------------------------------------
+        # Два дозволені корені (Stage 6): extracted_icons/** (loadout/tth/flags)
+        # та extrated_icons/** (іконки танків по tag). Обидва — traversal-guard.
         @flask_app.get("/api/icons/<path:rel>")
         def api_icons(rel):
-            base = os.path.realpath(os.path.join(config.BASE_DIR, "extracted_icons"))
-            path = os.path.realpath(os.path.join(base, rel))
+            if rel.startswith("extrated_icons/"):
+                base = os.path.realpath(os.path.join(config.BASE_DIR, "extrated_icons"))
+                sub = rel[len("extrated_icons/"):]
+            else:
+                base = os.path.realpath(os.path.join(config.BASE_DIR, "extracted_icons"))
+                sub = rel
+            path = os.path.realpath(os.path.join(base, sub))
             if not path.startswith(base + os.sep) or not os.path.isfile(path):
                 return jsonify({"error": "icon not found"}), 404
             return send_file(path)

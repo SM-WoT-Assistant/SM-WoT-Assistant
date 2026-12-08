@@ -156,6 +156,21 @@ def _is_cache_expired(updated_iso, max_days=7):
     except Exception:
         return True
 
+# --- Спільні дані рядків фільтрів SETUP: одне джерело для Tk-кнопок
+# (build_ai_ui) і web /api/setup/filters (Stage 6) ---
+ROMAN_TIERS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"]
+CLASS_FILTER_KEYS = ["LT", "MT", "HT", "TD", "SPG"]
+NATION_FILTERS = [  # (display key для toggle_nation_filter, flag code для прапорця)
+    ("USA", "usa"), ("USSR", "ussr"), ("Germany", "germany"), ("France", "france"),
+    ("UK", "uk"), ("China", "china"), ("Japan", "japan"), ("Czech", "czech"),
+    ("Poland", "poland"), ("Sweden", "sweden"), ("Italy", "italy"),
+]
+# Гліфи класів у шрифті XVMSymbol (Tk-кнопки фільтра + плитки; web бере з
+# /api/setup/filters → class_glyphs) — одне джерело замість локального dict.
+XVM_CLASS_GLYPHS = {"LT": chr(0x3A), "MT": chr(0x3B), "HT": chr(0x3F),
+                    "TD": chr(0x2E), "SPG": chr(0x2D)}
+
+
 class StatsAI:
     PLACEHOLDER_PREFIX = "Search among "
 
@@ -547,7 +562,7 @@ class StatsAI:
         tier_f.pack(side="left", fill="y", expand=False, padx=(1, 2))
         tier_f.rowconfigure(0, weight=1)
         
-        roman_tiers = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"]
+        roman_tiers = ROMAN_TIERS
         for t in range(1, 12):
             text_t = roman_tiers[t-1]
             btn = tk.Label(tier_f, text=text_t, bg="#333333", fg="#aaaaaa", 
@@ -562,7 +577,7 @@ class StatsAI:
         class_f.rowconfigure(0, weight=1)
 
         xvm_classes = {"LT": chr(0x3A), "MT": chr(0x3B), "HT": chr(0x3F), "TD": chr(0x2E), "SPG": chr(0x2D)}
-        classes = ["LT", "MT", "HT", "TD", "SPG"]
+        classes = CLASS_FILTER_KEYS
         for i, c in enumerate(classes):
             sym = xvm_classes.get(c, "?")
             btn = tk.Label(class_f, text=sym, font=("XVMSymbol", 30), fg="#aaaaaa", bg="#333333", cursor="hand2")
@@ -580,9 +595,8 @@ class StatsAI:
         nf = tk.Frame(row2, bg="#1a1a1a")
         nf.pack(side="left", fill="both", expand=True, padx=5)
 
-        nl = ["USA", "USSR", "Germany", "France", "UK", "China", "Japan", "Czech", "Poland", "Sweden", "Italy"]
-        fm = {"USA": "usa", "USSR": "ussr", "Germany": "germany", "France": "france", "UK": "uk",
-              "China": "china", "Japan": "japan", "Czech": "czech", "Poland": "poland", "Sweden": "sweden", "Italy": "italy"}
+        nl = [n for n, _ in NATION_FILTERS]
+        fm = {n: f for n, f in NATION_FILTERS}
 
         flag_size = (38, 25)  # 54x36 reduced by ~30%
         for i, n in enumerate(nl):
@@ -957,25 +971,34 @@ class StatsAI:
         if hasattr(self, 'loading_frame'):
             self.loading_frame.pack_forget()
 
-    def get_small_flag(self, nation):
-        norm = self._normalize_nation(nation) if hasattr(self, '_normalize_nation') else str(nation).strip().lower()
-        cache_key = f"small_flag_{norm}"
-        if cache_key in self.composite_cache: return self.composite_cache[cache_key]
+    def _resolve_flag_rel(self, nation):
+        """Rel-шлях прапорця під extracted_icons/ (clean_nations → nations fallback) —
+        спільний для get_small_flag і web-деталки."""
+        norm = self._normalize_nation(nation) if hasattr(self, '_normalize_nation') else str(nation or "").strip().lower()
         flag_map = {"usa": "usa", "ussr": "ussr", "germany": "germany", "france": "france",
                     "uk": "uk", "china": "china", "japan": "japan", "czech": "czech",
                     "poland": "poland", "sweden": "sweden", "italy": "italy"}
         f_name = flag_map.get(norm, norm)
-        base = _DATA_DIR
-        flag_path = os.path.join(base, "extracted_icons", "clean_nations", f"{f_name}.png")
-        if not os.path.exists(flag_path):
-            flag_path = None
-            for p in [f"{f_name}_160x100.png", f"{f_name}_155x31.png", f"{f_name}_131x31.png"]:
-                test_p = os.path.join(base, "extracted_icons", "nations", p)
-                if os.path.exists(test_p):
-                    flag_path = test_p
-                    break
-        if flag_path:
+        root = os.path.join(_DATA_DIR, "extracted_icons")
+        rel = os.path.join("clean_nations", f"{f_name}.png")
+        if os.path.exists(os.path.join(root, rel)):
+            # forward slashes: rel потрапляє у CSS url() / HTML src — бекслеш
+            # там ламається (CSS-escape \u), Tk-join з Windows-шейпою ок
+            return rel.replace("\\", "/")
+        for p in [f"{f_name}_160x100.png", f"{f_name}_155x31.png", f"{f_name}_131x31.png"]:
+            rel2 = os.path.join("nations", p)
+            if os.path.exists(os.path.join(root, rel2)):
+                return rel2.replace("\\", "/")
+        return None
+
+    def get_small_flag(self, nation):
+        norm = self._normalize_nation(nation) if hasattr(self, '_normalize_nation') else str(nation).strip().lower()
+        cache_key = f"small_flag_{norm}"
+        if cache_key in self.composite_cache: return self.composite_cache[cache_key]
+        rel = self._resolve_flag_rel(nation)
+        if rel:
             try:
+                flag_path = os.path.join(_DATA_DIR, "extracted_icons", rel)
                 img = Image.open(flag_path).convert("RGBA").resize((26, 17), Image.LANCZOS)
                 photo = ImageTk.PhotoImage(img)
                 self.composite_cache[cache_key] = photo
@@ -983,26 +1006,29 @@ class StatsAI:
             except: pass
         return None
 
+    def _resolve_tank_icon_rel(self, tag, nation):
+        """Rel-шлях іконки танка під extracted_icons/ (6 кандидатів, той самий
+        порядок, що й у get_composite_icon) — спільний для Tk-композита і web."""
+        nl = str(nation or "").lower()
+        tag_u = tag.replace('-', '_')
+        tag_l = tag_u.lower()
+        tests = [
+            f"{tag}.png", f"{tag_u}.png", f"{tag_l}.png",
+            f"{nl}-{tag}.png", f"{nl}-{tag_u}.png", f"{nl}-{tag_l}.png"
+        ]
+        root = os.path.join(_DATA_DIR, "extracted_icons")
+        for p in tests:
+            if os.path.exists(os.path.join(root, p)):
+                return p
+        return None
+
     def get_composite_icon(self, tag, nation, size=(170, 120)):
         cache_key = f"{tag}_v5_{size[0]}x{size[1]}"
         if cache_key in self.composite_cache: return self.composite_cache[cache_key]
         try:
-            nl = nation.lower()
-            tag_u = tag.replace('-', '_')
-            tag_l = tag_u.lower()
-            
-            tests = [
-                f"{tag}.png", f"{tag_u}.png", f"{tag_l}.png",
-                f"{nl}-{tag}.png", f"{nl}-{tag_u}.png", f"{nl}-{tag_l}.png"
-            ]
-            tank_path = None
-            for p in tests:
-                fp = os.path.join("extracted_icons", p)
-                if os.path.exists(fp):
-                    tank_path = fp
-                    break
-            
-            if not tank_path: return None
+            rel = self._resolve_tank_icon_rel(tag, nation)
+            if not rel: return None
+            tank_path = os.path.join(_DATA_DIR, "extracted_icons", rel)
             tank_img = Image.open(tank_path).convert("RGBA")
             card_w, card_h = size
             card = Image.new("RGBA", (card_w, card_h), (17, 17, 17, 255))
@@ -1192,11 +1218,19 @@ class StatsAI:
         if on_complete:
             self.root.after(0, on_complete)
         
-    def _collect_filtered_items(self):
-        """Collect filtered items WITHOUT modifying UI. Returns (items_to_show, is_default)."""
-        search_q = self._parse_search_query()
-        active_t, active_c, active_n = self._active_filter_values()
-        max_cols = self._last_cols if self._last_cols > 0 else 5
+    def _collect_filtered_items(self, search_q=None, active_t=None, active_c=None, active_n=None, max_cols=None):
+        """Collect filtered items WITHOUT modifying UI. Returns (items_to_show, is_default).
+        Параметри опціональні (Stage 6): None → Tk-стан, як і раніше;
+        web передає свої значення з /api/setup/tiles."""
+        if search_q is None:
+            search_q = self._parse_search_query()
+        if active_t is None or active_c is None or active_n is None:
+            t, c, n = self._active_filter_values()
+            active_t = t if active_t is None else active_t
+            active_c = c if active_c is None else active_c
+            active_n = n if active_n is None else active_n
+        if max_cols is None:
+            max_cols = self._last_cols if self._last_cols > 0 else 5
         
         is_default = not search_q and not active_t and not active_c and not active_n
         items_to_show = []
@@ -1265,6 +1299,20 @@ class StatsAI:
                     raw_name = raw_name[len(letters):].strip()
         return raw_name
 
+    def _tile_display_name(self, raw_name, fallback_name):
+        """Обрізка назви плитки до 22 символів по словах — ядро для Tk-гріда
+        і web /api/setup/tanks (Stage 6), щоб підписи збігалися."""
+        name_words = str(raw_name or "").split()
+        if not name_words:
+            name_words = [str(fallback_name or "")]
+        disp_name = ""
+        for w in name_words:
+            if len(disp_name) + len(w) <= 22:
+                disp_name += w + " "
+            else:
+                break
+        return disp_name.strip() if disp_name else name_words[0][:20]
+
     def _finish_filter_with_items(self, items_to_show):
         """Build new grid in background, then swap instantly to avoid black flash."""
         fv_at_start = getattr(self, '_filter_version', 0)
@@ -1308,7 +1356,7 @@ class StatsAI:
                 l1_f = tk.Frame(card_f, bg="#111")
                 l1_f.place(relx=0.5, y=133, anchor="s")
                 
-                roman_tiers = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"]
+                roman_tiers = ROMAN_TIERS
                 try:
                     tier_num = int(data.get('tier', 0) or 0)
                 except Exception:
@@ -1329,17 +1377,7 @@ class StatsAI:
                 cl.pack(side="left", padx=3)
                 
                 raw_name = self._get_clean_tank_name(tag, data)
-                
-                name_words = raw_name.split()
-                if not name_words:
-                    name_words = [data.get("name", tag)]
-                disp_name = ""
-                for w in name_words:
-                    if len(disp_name) + len(w) <= 22:
-                        disp_name += w + " "
-                    else:
-                        break
-                disp_name = disp_name.strip() if disp_name else name_words[0][:20]
+                disp_name = self._tile_display_name(raw_name, data.get("name", tag))
                 
                 text_color = "#e09b1b" if is_prem else "#bbbbbb"
                 nl = tk.Label(card_f, text=disp_name, bg="#111", fg=text_color, font=("Arial", 9, "bold"))
@@ -1448,37 +1486,47 @@ class StatsAI:
         for f in self.nation_filters.values(): f["active"] = False; f["btn"].config(bg="#333333")
         self.refresh_ai_view()
 
-    def get_loadout_icon(self, category, name, size=(40, 40), disabled=False):
-        """Повертає PhotoImage іконки обладнання/снаряда/навички"""
-        cache_key = f"{category}_{name}_{size[0]}_{disabled}"
-        if cache_key in self.loadout_icon_cache:
-            return self.loadout_icon_cache[cache_key]
-
-        candidates = []
+    def _resolve_loadout_icon_rel(self, category, name):
+        """Rel-шлях іконки під extracted_icons/ — ті самі кандидати, що й
+        в історичному касті get_loadout_icon (спільний для Tk і web, Stage 6)."""
+        if not name:
+            return None
+        name = str(name)
+        rels = []
         if category == 'field_mods':
-            base_field = os.path.join(self.LOADOUT_ICON_DIR, 'field_mods', 'pairModifications')
+            base_field = "loadout/field_mods/pairModifications"
             for sub in ['120x120', '100x100', '80x80', '24x24']:
-                candidates.append(os.path.join(base_field, sub, f"{name}.png"))
-                candidates.append(os.path.join(base_field, sub, f"{name.lower()}.png"))
+                rels.append(f"{base_field}/{sub}/{name}.png")
+                rels.append(f"{base_field}/{sub}/{name.lower()}.png")
 
-        base_dir = os.path.join(self.LOADOUT_ICON_DIR, category)
-        candidates.extend([
-            os.path.join(base_dir, f"{name}.png"),
-            os.path.join(base_dir, f"{name.lower()}.png"),
-        ])
+        base_dir = f"loadout/{category}"
+        rels.append(f"{base_dir}/{name}.png")
+        rels.append(f"{base_dir}/{name.lower()}.png")
 
         # Fallback: search other category directories for icons sorted out of artefacts/
         if category in ('artefacts', 'crew_perks', 'consumables'):
             for fb in ('crew_perks', 'consumables', 'artefacts'):
                 if fb == category:
                     continue
-                fb_dir = os.path.join(self.LOADOUT_ICON_DIR, fb)
-                candidates.append(os.path.join(fb_dir, f"{name}.png"))
-                candidates.append(os.path.join(fb_dir, f"{name.lower()}.png"))
+                rels.append(f"loadout/{fb}/{name}.png")
+                rels.append(f"loadout/{fb}/{name.lower()}.png")
 
-        icon_path = next((p for p in candidates if os.path.exists(p)), None)
-        if not icon_path:
+        root = os.path.join(_DATA_DIR, "extracted_icons")
+        for rel in rels:
+            if os.path.exists(os.path.join(root, rel)):
+                return rel
+        return None
+
+    def get_loadout_icon(self, category, name, size=(40, 40), disabled=False):
+        """Повертає PhotoImage іконки обладнання/снаряда/навички"""
+        cache_key = f"{category}_{name}_{size[0]}_{disabled}"
+        if cache_key in self.loadout_icon_cache:
+            return self.loadout_icon_cache[cache_key]
+
+        rel = self._resolve_loadout_icon_rel(category, name)
+        if not rel:
             return None
+        icon_path = os.path.join(_DATA_DIR, "extracted_icons", rel)
         try:
             img = Image.open(icon_path).convert("RGBA")
             if disabled:
@@ -1699,16 +1747,25 @@ class StatsAI:
 
         return {}
 
+    def _resolve_tth_icon_rel(self, icon_name):
+        """Rel-шлях ТТХ-іконки під extracted_icons/tth/ (Stage 6, web-рядки ТТХ).
+        Повертає forward-slash rel (`tth/x.png`) — і для Tk-join, і для /api/icons."""
+        if not icon_name:
+            return None
+        rel = os.path.join("tth", str(icon_name))
+        if os.path.exists(os.path.join(_DATA_DIR, "extracted_icons", rel)):
+            return rel.replace("\\", "/")
+        return None
+
     def get_tth_icon(self, icon_name, size=(16, 16), disabled=False):
         cache_key = f"{icon_name}_{size[0]}x{size[1]}"
         if cache_key in self.tth_icon_cache:
             return self.tth_icon_cache[cache_key]
 
-        if not icon_name:
+        rel = self._resolve_tth_icon_rel(icon_name)
+        if not rel:
             return None
-        icon_path = os.path.join(self.TTH_ICON_DIR, icon_name)
-        if not os.path.exists(icon_path):
-            return None
+        icon_path = os.path.join(_DATA_DIR, "extracted_icons", rel)
         try:
             img = Image.open(icon_path).convert("RGBA")
             if disabled:
@@ -2045,57 +2102,10 @@ class StatsAI:
             'fm_pairs': fm_pairs,
         }
 
-    def _finish_tank_detail(self, tank_info):
-        """Build tank detail UI after animation completes."""
-        if not tank_info:
-            return
-        
-        if self.active_tank is None:
-            return
-        tag = tank_info['tag']
-        data = tank_info['data']
-        img = tank_info['img']
-        tth = tank_info['tth']
-        crew_rows = tank_info['crew_rows']
-        fm_pairs = tank_info['fm_pairs']
-        
-        for widget in self.ai_title_frame.winfo_children(): widget.destroy()
-        for widget in self.ai_tth_frame.winfo_children(): widget.destroy()
-        for widget in self.ai_equipment_frame.winfo_children(): widget.destroy()
-        for widget in self.ai_consumables_frame.winfo_children(): widget.destroy()
-        for widget in self.ai_ammo_frame.winfo_children(): widget.destroy()
-        for widget in self.ai_equipment_frame_2.winfo_children(): widget.destroy()
-        for widget in self.ai_consumables_frame_2.winfo_children(): widget.destroy()
-        for widget in self.ai_ammo_frame_2.winfo_children(): widget.destroy()
-        for widget in self.ai_crew_frame.winfo_children(): widget.destroy()
-        for widget in self.ai_field_mod_frame.winfo_children(): widget.destroy()
-        if hasattr(self, '_loadout_num_label') and self._loadout_num_label.winfo_exists():
-            self._loadout_num_label.destroy()
-        if hasattr(self, '_loadout_num_label_2') and self._loadout_num_label_2.winfo_exists():
-            self._loadout_num_label_2.destroy()
-        
-        is_prem = data.get("is_premium", False)
-        acc = "#e09b1b" if is_prem else "#bbbbbb"
-        
-        hf = tk.Frame(self.ai_title_frame, bg="#111111")
-        hf.pack(side="top", anchor="center", pady=(0, 8))
-        roman_tiers = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"]
-        try:
-            tier_val = int(data.get('tier', 0) or 0)
-        except Exception:
-            tier_val = 0
-        rt = roman_tiers[tier_val - 1] if 1 <= tier_val <= 11 else str(tier_val)
-        tk.Label(hf, text=rt, font=("Arial", 16, "bold"), fg=acc, bg="#111111").pack(side="left", padx=(0, 4))
-        s_flag = self.get_small_flag(data.get("nation", ""))
-        if s_flag:
-            fl = tk.Label(hf, image=s_flag, bg="#111111")
-            fl.image = s_flag
-            fl.pack(side="left", padx=(0, 4))
-        xvm_classes = {"LT": chr(0x3A), "MT": chr(0x3B), "HT": chr(0x3F), "TD": chr(0x2E), "SPG": chr(0x2D)}
-        sym = xvm_classes.get(str(data.get('class', '')).upper(), "?")
-        tk.Label(hf, text=sym, font=("XVMSymbol", 18), fg=acc, bg="#111111").pack(side="left", padx=(0, 6))
-        tk.Label(hf, text=data.get('name', tag), font=("Arial", 14, "bold"), fg=acc, bg="#111111").pack(side="left")
-        
+    def _build_tth_rows(self, tth):
+        """Список рядків ТТХ (icon, label, value) — чисте ядро без UI (Stage 6):
+        використовують Tk-деталка і web /api/setup/tank."""
+        tth = tth or {}
         tth_rows = []
         if tth.get('hp'):
             tth_rows.append(("relativeArmor.png", self._mo_label("vehicleInfo/params/maxHealth", "HP"), str(tth['hp'])))
@@ -2140,6 +2150,489 @@ class StatsAI:
             tth_rows.append(("relativeMobility.png", self._mo_label("vehicleParams/speedLimits", "Speed"), spd_str))
         if tth.get('view_range'):
             tth_rows.append(("relativeVisibility.png", self._mo_label("vehicleInfo/params/circularVisionRadius", "View range"), str(tth['view_range'])))
+        return tth_rows
+
+    def collect_filters_json(self):
+        """Рядки фільтрів SETUP для web: Tier (римські), Class, Nation з прапорцями.
+        Ті самі модульні константи, що будують Tk-кнопки (build_ai_ui) — Stage 6."""
+        return {
+            "tiers": [{"key": t, "roman": ROMAN_TIERS[t - 1]} for t in range(1, 12)],
+            "classes": list(CLASS_FILTER_KEYS),
+            "class_glyphs": dict(XVM_CLASS_GLYPHS),
+            "nations": [{"key": n, "flag": self._resolve_flag_rel(f)} for n, f in NATION_FILTERS],
+            "search_placeholder": str(getattr(self, "search_placeholder", "") or ""),
+        }
+
+    def collect_tiles_json(self, search_q="", tiers=None, classes=None, nations=None, max_cols=5):
+        """Web (Stage 6): плитки SETUP-вью як JSON-список. Чисте ядро без UI —
+        ті самі фільтри/популярні танки, що й у Tk-гріді (_collect_filtered_items)."""
+        active_t = {self._normalize_tier(t) for t in (tiers or [])}
+        active_t.discard(None)
+        active_c = {self._normalize_class(c) for c in (classes or [])}
+        active_c.discard(None)
+        active_n = {self._normalize_nation(n) for n in (nations or [])}
+        active_n.discard(None)
+        q = str(search_q or "").strip()
+        ph = str(getattr(self, "search_placeholder", "") or "")
+        if ph and q.casefold() == ph.casefold():
+            q = ""
+        q = q.casefold()  # як _parse_search_query: порівняння з casefold-назвами
+        items, is_default = self._collect_filtered_items(
+            search_q=q, active_t=active_t, active_c=active_c, active_n=active_n, max_cols=max_cols)
+        roman_tiers = ROMAN_TIERS
+        out = []
+        for tag, data in items:
+            if not isinstance(data, dict):
+                continue
+            try:
+                tier_num = int(data.get('tier', 0) or 0)
+            except Exception:
+                tier_num = 0
+            roman = roman_tiers[tier_num - 1] if 1 <= tier_num <= 11 else str(tier_num)
+            nation = data.get("nation", "")
+            raw_name = self._get_clean_tank_name(tag, data)
+            out.append({
+                "tag": tag,
+                "name": self._tile_display_name(raw_name, data.get("name", tag)),
+                "clean_name": raw_name,
+                "roman": roman,
+                "cls": str(data.get("class", "")).upper(),
+                "nation": nation,
+                "prem": bool(data.get("is_premium", False)),
+                "icon": self._resolve_tank_icon_rel(tag, nation),
+                "flag": self._resolve_flag_rel(nation),
+            })
+        return {
+            "items": out,
+            "is_default": bool(is_default),
+            "total": len(out),
+            "empty_msg": self.t("no_tanks_found", "NO TANKS FOUND"),
+        }
+
+    def collect_tank_detail_json(self, tag):
+        """Web (Stage 6): повна деталка танка як JSON. Іконки вже резолвлені в
+        rel-шляхи під extracted_icons/ (Tk сам відкриває PhotoImage)."""
+        info = self._collect_tank_data(tag)  # у Tk-потоці: будує PhotoImage
+        data = info['data']
+        tth = info['tth']
+        crew_rows = info['crew_rows']
+        fm_pairs = info['fm_pairs']
+
+        cached_build = {}
+        if ENABLE_AI_BUILD_CACHE:
+            try:
+                builds, _, _, _, _ = _load_ai_build_cache()
+                if tag in builds:
+                    cached_build = builds[tag]
+            except Exception:
+                cached_build = {}
+        build = self._build_setup_data(cached_build, tth, data, tag)
+        tth_rows = self._build_tth_rows(tth)
+        crew_slots = self._compute_crew_slots(crew_rows, build.get("crew") or [])
+        fm_sel = self._compute_field_mods(build.get("field_mods", []), fm_pairs)
+
+        def _items(names, category, resolver=None):
+            out = []
+            for name in (names or []):
+                if not name:
+                    continue
+                cnt = 0
+                if isinstance(name, (list, tuple)):
+                    nm = name[0] if name else ""
+                    cnt = name[1] if len(name) > 1 else 0
+                else:
+                    nm = name
+                if not isinstance(nm, str):
+                    nm = str(nm)
+                resolved = resolver(nm) if resolver else nm
+                out.append({
+                    "raw": nm,
+                    "icon": self._resolve_loadout_icon_rel(category, resolved),
+                    "title": self._resolve_item_name(nm, category),
+                    "count": int(cnt) if cnt else 0,
+                })
+            return out
+
+        def _skill(name):
+            resolved = self.resolve_crew_perk_icon_name(name)
+            icon = (self._resolve_loadout_icon_rel("artefacts", resolved)
+                    or self._resolve_loadout_icon_rel("crew_perks", resolved))
+            return {"raw": name, "icon": icon,
+                    "title": self._resolve_item_name(resolved, "crew_perks")}
+
+        crew_out = []
+        for sd in crew_slots:
+            crew_out.append({
+                "role": sd["role"],
+                "role_icon": self._resolve_loadout_icon_rel("crew_roles", sd["role_icon"] + "_plus"),
+                "also_icons": [self._resolve_loadout_icon_rel("crew_roles", x + "_plus")
+                               for x in sd["also_icons"]],
+                "primary": [_skill(x) for x in sd["primary"]],
+                "secondary": [_skill(x) for x in sd["secondary"]],
+            })
+
+        fm_out = []
+        for fm in fm_sel:
+            fm_out.append({
+                "left": {"icon": self._resolve_loadout_icon_rel("field_mods", fm["left"]),
+                         "sel": bool(fm["left_sel"])},
+                "right": {"icon": self._resolve_loadout_icon_rel("field_mods", fm["right"]),
+                          "sel": bool(fm["right_sel"])},
+            })
+
+        nation = data.get("nation", "")
+        try:
+            tier_num = int(data.get('tier', 0) or 0)
+        except Exception:
+            tier_num = 0
+        roman_tiers = ROMAN_TIERS
+        roman = roman_tiers[tier_num - 1] if 1 <= tier_num <= 11 else str(tier_num)
+
+        return {
+            "tag": tag,
+            "name": data.get("name", tag),
+            "clean_name": self._get_clean_tank_name(tag, data),
+            "tier": tier_num,
+            "roman": roman,
+            "cls": str(data.get("class", "")).upper(),
+            "nation": nation,
+            "prem": bool(data.get("is_premium", False)),
+            "icon": self._resolve_tank_icon_rel(tag, nation),
+            "flag": self._resolve_flag_rel(nation),
+            "tth_rows": [{"icon": self._resolve_tth_icon_rel(r[0]), "label": r[1], "value": r[2]}
+                         for r in tth_rows],
+            "sections": {
+                "equipment": self._mo_label("easyTankEquipView/optDevices/title", "EQUIPMENT"),
+                "consumables": self._mo_label("easyTankEquipView/consumables/title", "CONSUMABLES"),
+                "ammo": self._mo_label("easyTankEquipView/shells/title", "AMMUNITION"),
+                "crew": self._mo_label("easyTankEquipView/crew/title", "CREW"),
+                "field_mod": self._mo_label("postProgressionIntro/title", "FIELD MODIFICATION"),
+            },
+            "loadout_main": self.main_app.t("ui", "loadout_main"),
+            "loadout_alt": self.main_app.t("ui", "loadout_alt"),
+            "equipment_1": _items(build.get("equipment_1", []), "artefacts", self.resolve_equipment_icon_name),
+            "equipment_2": _items(build.get("equipment_2", []), "artefacts", self.resolve_equipment_icon_name),
+            "consumables_1": _items(build.get("consumables_1", []), "artefacts", self.resolve_consumable_icon_name),
+            "consumables_2": _items(build.get("consumables_2", []), "artefacts", self.resolve_consumable_icon_name),
+            "ammo": _items(build.get("ammo", []), "ammo"),
+            "crew": crew_out,
+            "field_mods": fm_out,
+        }
+
+    def _build_setup_data(self, cached_data, tank_tth, data, tag):
+        """Ядро збірки build_data з AI-кешу + ТТХ — без UI (Stage 6):
+        використовують Tk-деталка і web /api/setup/tank."""
+        if cached_data is None:
+            cached_data = {}
+        
+        def _map_shell_type(raw_type):
+            """Map game-internal shell type to canonical icon filename."""
+            canon = {
+                "ARMOR_PIERCING": "ARMOR_PIERCING",
+                "AP": "ARMOR_PIERCING",
+                "ARMOR_PIERCING_CR": "ARMOR_PIERCING_CR",
+                "APCR": "ARMOR_PIERCING_CR",
+                "ARMOR_PIERCING_HE": "ARMOR_PIERCING_HE",
+                "APHE": "ARMOR_PIERCING_HE",
+                "HOLLOW_CHARGE": "HOLLOW_CHARGE",
+                "HEAT": "HOLLOW_CHARGE",
+                "HIGH_EXPLOSIVE": "HIGH_EXPLOSIVE",
+                "HE": "HIGH_EXPLOSIVE",
+                "HIGH_EXPLOSIVE_MODERN": "HIGH_EXPLOSIVE_MODERN",
+                "HIGH_EXPLOSIVE_SPG": "HIGH_EXPLOSIVE_SPG",
+            }
+            raw = raw_type.upper().replace('_', '').replace('-', '').replace(' ', '')
+            for k, v in canon.items():
+                if k.replace('_', '') in raw or raw in k.replace('_', ''):
+                    return v
+            return None
+
+        def _default_ammo_for_tank(tier, tank_class):
+            """Return default shell types (max 3) based on tier and class."""
+            if tank_class == "SPG":
+                base = ["HIGH_EXPLOSIVE_SPG", "HIGH_EXPLOSIVE", "HIGH_EXPLOSIVE_PREMIUM"]
+                return base[:3]
+            base = ["ARMOR_PIERCING", "ARMOR_PIERCING_CR", "HIGH_EXPLOSIVE"]
+            return base[:3]
+
+        equipment_1 = []
+        equipment_2 = []
+        consumables_1 = []
+        consumables_2 = []
+        consumables = []
+        crew_skills = []
+        field_mods = []
+        ammo = []
+        
+        if False:
+            # tomato_data path removed - using cached_data only
+            pass
+        
+        if not equipment_1:
+            equipment_1 = cached_data.get("equipment_1", [])
+        if not equipment_2:
+            equipment_2 = cached_data.get("equipment_2", [])
+        
+        # Sort equipment by slot priority (uses module-level _TANK_SLOTS_DATA)
+        if equipment_1 and _TANK_SLOTS_DATA is not None:
+            slot_types = _TANK_SLOTS_DATA.get(tag, {}).get("equipment_slot_types", [])
+            if slot_types:
+                equipment_1 = sort_equipment_for_slots(equipment_1, slot_types)
+                equipment_2 = sort_equipment_for_slots(equipment_2, slot_types)
+        if not consumables_1:
+            consumables_1 = cached_data.get("consumables_1", [])
+        if not consumables_2:
+            consumables_2 = cached_data.get("consumables_2", [])
+        if not consumables_1 and not consumables_2:
+            old_cons = cached_data.get("consumables", [])
+            if old_cons:
+                consumables_1 = old_cons[:3]
+                consumables_2 = old_cons[:3]
+        if not crew_skills:
+            crew_skills = cached_data.get("crew", [])
+        if not field_mods:
+            field_mods = cached_data.get("field_mods", [])
+        
+        if not crew_skills:
+            crew_skills = []
+        if not field_mods:
+            field_mods = []
+        
+        if tank_tth and tank_tth.get('shells'):
+            shells = tank_tth['shells']
+            for shell in shells:
+                shell_type = shell.get('type', '')
+                if shell_type:
+                    mapped = _map_shell_type(shell_type)
+                    if mapped:
+                        ammo.append(mapped)
+        if not ammo:
+            cls = data.get('class', 'MT') if isinstance(data, dict) else 'MT'
+            ammo = _default_ammo_for_tank(data.get('tier', 8) if isinstance(data, dict) else 8, cls)
+        
+        return {
+            "equipment_1": equipment_1,
+            "equipment_2": equipment_2,
+            "consumables_1": consumables_1,
+            "consumables_2": consumables_2,
+            "ammo": ammo,  # Тепер типи снарядів з tank_tth, а не жорстко закодовані числа
+            "crew": crew_skills,
+            "field_mods": field_mods
+        }
+
+
+    def _compute_crew_slots(self, crew_rows, build_crew):
+        """Merge AI-збірки екіпажу з клієнтськими ролями → слоти для рендера
+        (чисте ядро без UI; поведінка = раніше inline-код _update_ai_setup_ui).
+        Використовують Tk-рендер і web /api/setup/tank (Stage 6)."""
+        ai_crew = {}
+        ai_crew_also = {}  # Secondary role skills
+
+        for role, skills in (build_crew or []):
+            r_lower = role.lower()
+            
+            if role == "loader_radio":
+                if "loader" not in ai_crew:
+                    ai_crew["loader"] = []
+                ai_crew["loader"].append(skills[:6])
+                
+                if "loader" not in ai_crew_also:
+                    ai_crew_also["loader"] = []
+                ai_crew_also["loader"].append(skills[6:10])
+            elif role == "loader_2" and len(skills) > 6:
+                if "loader" not in ai_crew_also:
+                    ai_crew_also["loader"] = []
+                ai_crew_also["loader"].append(skills[6:])
+                if "loader" not in ai_crew:
+                    ai_crew["loader"] = []
+                ai_crew["loader"].append(skills[:6])
+            elif role == "loader_1" or role == "loader_2":
+                r_lower = "loader"
+                if r_lower not in ai_crew:
+                    ai_crew[r_lower] = []
+                ai_crew[r_lower].append(skills[:6] if len(skills) > 6 else skills)
+            else:
+                import re as _re
+                r_lower = _re.sub(r'_\d+$', '', r_lower)
+                if "radio" in r_lower or "radioman" in r_lower: r_lower = "radioman"
+                elif "loader" in r_lower: r_lower = "loader"
+                elif "gunner" in r_lower: r_lower = "gunner"
+                elif "driver" in r_lower: r_lower = "driver"
+                elif "commander" in r_lower: r_lower = "commander"
+                if r_lower not in ai_crew:
+                    ai_crew[r_lower] = []
+                ai_crew[r_lower].append(skills)
+            
+        slots = []
+        for i, (member, _) in enumerate(crew_rows):
+            role_str = member.get("role", "commander")
+            primary_r_icon = role_str.lower()
+            if "loader_radio" in primary_r_icon:
+                primary_r_icon = "loader"
+            elif "radio" in primary_r_icon or "radioman" in primary_r_icon:
+                primary_r_icon = "radioman"
+            elif "loader" in primary_r_icon:
+                primary_r_icon = "loader"
+            elif "gunner" in primary_r_icon:
+                primary_r_icon = "gunner"
+            elif "driver" in primary_r_icon:
+                primary_r_icon = "driver"
+            elif "commander" in primary_r_icon:
+                primary_r_icon = "commander"
+            
+            also_roles = member.get("also") or []
+            also_icons = []
+            for sec_role in also_roles:
+                sec_icon = sec_role.lower()
+                if "loader" in sec_icon: sec_icon = "loader"
+                if "radio" in sec_icon or "radioman" in sec_icon: sec_icon = "radioman"
+                if "gunner" in sec_icon: sec_icon = "gunner"
+                if "driver" in sec_icon: sec_icon = "driver"
+                if "commander" in sec_icon: sec_icon = "commander"
+                also_icons.append(sec_icon)
+
+            primary_skills = []
+            secondary_skills = []
+            original_role = member.get("role", "").lower()
+            
+            roles_to_check = [primary_r_icon] + [sr.lower() for sr in also_roles]
+            for idx, r in enumerate(roles_to_check):
+                is_primary = (idx == 0)
+                if "loader_radio" in original_role:
+                    if ai_crew.get("loader") and ai_crew["loader"]:
+                        primary_skills = ai_crew["loader"].pop(0)
+                    if ai_crew_also.get("loader") and ai_crew_also["loader"]:
+                        secondary_skills = ai_crew_also["loader"].pop(0)
+                else:
+                    if "radio" in r or "radioman" in r: r = "radioman"
+                    elif "loader" in r: r = "loader"
+                    elif "gunner" in r: r = "gunner"
+                    elif "driver" in r: r = "driver"
+                    elif "commander" in r: r = "commander"
+                    
+                    target = primary_skills if is_primary else secondary_skills
+                    if r in ai_crew and ai_crew[r]:
+                        target.extend(ai_crew[r].pop(0))
+                    if r in ai_crew_also and ai_crew_also[r]:
+                        secondary_skills.extend(ai_crew_also[r].pop(0))
+            
+            seen_p = set()
+            clean_primary = []
+            for sk in primary_skills:
+                if sk not in seen_p:
+                    seen_p.add(sk)
+                    clean_primary.append(sk)
+            seen_s = set()
+            clean_secondary = []
+            for sk in secondary_skills:
+                if sk not in seen_s:
+                    seen_s.add(sk)
+                    clean_secondary.append(sk)
+            
+            slots.append({
+                "role": role_str,
+                "also": list(also_roles),
+                "role_icon": primary_r_icon,
+                "also_icons": also_icons,
+                "primary": clean_primary,
+                "secondary": clean_secondary,
+            })
+        return slots
+
+    def _compute_field_mods(self, fm_raw, fm_pairs):
+        """Вибрані field mods з AI-тексту × пар клієнта → пари з прапорцями
+        (чисте ядро без UI; поведінка = раніше inline-код _update_ai_setup_ui).
+        Використовують Tk-рендер і web /api/setup/tank (Stage 6)."""
+        fm_data = []
+        if isinstance(fm_raw, list):
+            for item in fm_raw:
+                if isinstance(item, str):
+                    fm_data.append(item)
+                elif isinstance(item, dict):
+                    fm_data.extend(item.keys())
+        elif isinstance(fm_raw, dict):
+            mods = fm_raw.get("mods", [])
+            if isinstance(mods, list):
+                for item in mods:
+                    if isinstance(item, dict):
+                        fm_data.extend(item.keys())
+        
+        ai_fm_icons = []
+        for text in fm_data:
+            if isinstance(text, str):
+                try:
+                    icon = self._map_ai_fm_text_to_icon(text)
+                    if icon:
+                        ai_fm_icons.append(icon)
+                except:
+                    pass
+
+        out = []
+        for pair in fm_pairs:
+            if len(pair) != 2:
+                continue
+            mod_left, mod_right = pair[0], pair[1]
+            is_left  = mod_left  in ai_fm_icons
+            is_right = mod_right in ai_fm_icons
+            if not is_left and not is_right:
+                is_left = True
+            
+            out.append({"left": mod_left, "right": mod_right,
+                        "left_sel": bool(is_left), "right_sel": bool(is_right)})
+        return out
+
+    def _finish_tank_detail(self, tank_info):
+        """Build tank detail UI after animation completes."""
+        if not tank_info:
+            return
+        
+        if self.active_tank is None:
+            return
+        tag = tank_info['tag']
+        data = tank_info['data']
+        img = tank_info['img']
+        tth = tank_info['tth']
+        crew_rows = tank_info['crew_rows']
+        fm_pairs = tank_info['fm_pairs']
+        
+        for widget in self.ai_title_frame.winfo_children(): widget.destroy()
+        for widget in self.ai_tth_frame.winfo_children(): widget.destroy()
+        for widget in self.ai_equipment_frame.winfo_children(): widget.destroy()
+        for widget in self.ai_consumables_frame.winfo_children(): widget.destroy()
+        for widget in self.ai_ammo_frame.winfo_children(): widget.destroy()
+        for widget in self.ai_equipment_frame_2.winfo_children(): widget.destroy()
+        for widget in self.ai_consumables_frame_2.winfo_children(): widget.destroy()
+        for widget in self.ai_ammo_frame_2.winfo_children(): widget.destroy()
+        for widget in self.ai_crew_frame.winfo_children(): widget.destroy()
+        for widget in self.ai_field_mod_frame.winfo_children(): widget.destroy()
+        if hasattr(self, '_loadout_num_label') and self._loadout_num_label.winfo_exists():
+            self._loadout_num_label.destroy()
+        if hasattr(self, '_loadout_num_label_2') and self._loadout_num_label_2.winfo_exists():
+            self._loadout_num_label_2.destroy()
+        
+        is_prem = data.get("is_premium", False)
+        acc = "#e09b1b" if is_prem else "#bbbbbb"
+        
+        hf = tk.Frame(self.ai_title_frame, bg="#111111")
+        hf.pack(side="top", anchor="center", pady=(0, 8))
+        roman_tiers = ROMAN_TIERS
+        try:
+            tier_val = int(data.get('tier', 0) or 0)
+        except Exception:
+            tier_val = 0
+        rt = roman_tiers[tier_val - 1] if 1 <= tier_val <= 11 else str(tier_val)
+        tk.Label(hf, text=rt, font=("Arial", 16, "bold"), fg=acc, bg="#111111").pack(side="left", padx=(0, 4))
+        s_flag = self.get_small_flag(data.get("nation", ""))
+        if s_flag:
+            fl = tk.Label(hf, image=s_flag, bg="#111111")
+            fl.image = s_flag
+            fl.pack(side="left", padx=(0, 4))
+        xvm_classes = {"LT": chr(0x3A), "MT": chr(0x3B), "HT": chr(0x3F), "TD": chr(0x2E), "SPG": chr(0x2D)}
+        sym = xvm_classes.get(str(data.get('class', '')).upper(), "?")
+        tk.Label(hf, text=sym, font=("XVMSymbol", 18), fg=acc, bg="#111111").pack(side="left", padx=(0, 6))
+        tk.Label(hf, text=data.get('name', tag), font=("Arial", 14, "bold"), fg=acc, bg="#111111").pack(side="left")
+        
+        tth_rows = self._build_tth_rows(tth)
         
         tth_wrapper = tk.Frame(self.ai_tth_frame, bg="#1a1a1a", bd=0, relief="flat", highlightthickness=0)
         # Grid, НЕ pack: pack фіксує парсел на момент пакування — якщо кадр ще
@@ -2211,106 +2704,7 @@ class StatsAI:
         def map_skill(name):
             return CREW_SKILL_MAP.get(name, name.lower().replace(" ", "").replace("-", ""))
         
-        def _build_data(cached_data, tank_tth=None):
-            if cached_data is None:
-                cached_data = {}
-            
-            def _map_shell_type(raw_type):
-                """Map game-internal shell type to canonical icon filename."""
-                canon = {
-                    "ARMOR_PIERCING": "ARMOR_PIERCING",
-                    "AP": "ARMOR_PIERCING",
-                    "ARMOR_PIERCING_CR": "ARMOR_PIERCING_CR",
-                    "APCR": "ARMOR_PIERCING_CR",
-                    "ARMOR_PIERCING_HE": "ARMOR_PIERCING_HE",
-                    "APHE": "ARMOR_PIERCING_HE",
-                    "HOLLOW_CHARGE": "HOLLOW_CHARGE",
-                    "HEAT": "HOLLOW_CHARGE",
-                    "HIGH_EXPLOSIVE": "HIGH_EXPLOSIVE",
-                    "HE": "HIGH_EXPLOSIVE",
-                    "HIGH_EXPLOSIVE_MODERN": "HIGH_EXPLOSIVE_MODERN",
-                    "HIGH_EXPLOSIVE_SPG": "HIGH_EXPLOSIVE_SPG",
-                }
-                raw = raw_type.upper().replace('_', '').replace('-', '').replace(' ', '')
-                for k, v in canon.items():
-                    if k.replace('_', '') in raw or raw in k.replace('_', ''):
-                        return v
-                return None
-
-            def _default_ammo_for_tank(tier, tank_class):
-                """Return default shell types (max 3) based on tier and class."""
-                if tank_class == "SPG":
-                    base = ["HIGH_EXPLOSIVE_SPG", "HIGH_EXPLOSIVE", "HIGH_EXPLOSIVE_PREMIUM"]
-                    return base[:3]
-                base = ["ARMOR_PIERCING", "ARMOR_PIERCING_CR", "HIGH_EXPLOSIVE"]
-                return base[:3]
-
-            equipment_1 = []
-            equipment_2 = []
-            consumables_1 = []
-            consumables_2 = []
-            consumables = []
-            crew_skills = []
-            field_mods = []
-            ammo = []
-            
-            if False:
-                # tomato_data path removed - using cached_data only
-                pass
-            
-            if not equipment_1:
-                equipment_1 = cached_data.get("equipment_1", [])
-            if not equipment_2:
-                equipment_2 = cached_data.get("equipment_2", [])
-            
-            # Sort equipment by slot priority (uses module-level _TANK_SLOTS_DATA)
-            if equipment_1 and _TANK_SLOTS_DATA is not None:
-                slot_types = _TANK_SLOTS_DATA.get(tag, {}).get("equipment_slot_types", [])
-                if slot_types:
-                    equipment_1 = sort_equipment_for_slots(equipment_1, slot_types)
-                    equipment_2 = sort_equipment_for_slots(equipment_2, slot_types)
-            if not consumables_1:
-                consumables_1 = cached_data.get("consumables_1", [])
-            if not consumables_2:
-                consumables_2 = cached_data.get("consumables_2", [])
-            if not consumables_1 and not consumables_2:
-                old_cons = cached_data.get("consumables", [])
-                if old_cons:
-                    consumables_1 = old_cons[:3]
-                    consumables_2 = old_cons[:3]
-            if not crew_skills:
-                crew_skills = cached_data.get("crew", [])
-            if not field_mods:
-                field_mods = cached_data.get("field_mods", [])
-            
-            if not crew_skills:
-                crew_skills = []
-            if not field_mods:
-                field_mods = []
-            
-            if tank_tth and tank_tth.get('shells'):
-                shells = tank_tth['shells']
-                for shell in shells:
-                    shell_type = shell.get('type', '')
-                    if shell_type:
-                        mapped = _map_shell_type(shell_type)
-                        if mapped:
-                            ammo.append(mapped)
-            if not ammo:
-                cls = data.get('class', 'MT') if isinstance(data, dict) else 'MT'
-                ammo = _default_ammo_for_tank(data.get('tier', 8) if isinstance(data, dict) else 8, cls)
-            
-            return {
-                "equipment_1": equipment_1,
-                "equipment_2": equipment_2,
-                "consumables_1": consumables_1,
-                "consumables_2": consumables_2,
-                "ammo": ammo,  # Тепер типи снарядів з tank_tth, а не жорстко закодовані числа
-                "crew": crew_skills,
-                "field_mods": field_mods
-            }
-
-        build_data = _build_data(_ai_cache_build, tank_tth=tth)
+        build_data = self._build_setup_data(_ai_cache_build, tth, data, tag)
 
         # Prewarm loadout icons from cached build data (resolve AI names -> icon filenames)
         for k, cat, sz, resolver in [
@@ -2515,69 +2909,17 @@ class StatsAI:
         render_ammo_items(ammo_body, build_data.get("ammo", []), "ammo")
         render_ammo_items(ammo_body_2, build_data.get("ammo", []), "ammo")
         
-        ai_crew = {}
-        ai_crew_also = {}  # Secondary role skills
-        
         crew_member_count = len(crew_rows)
-        
-        for role, skills in (build_data.get("crew") or []):
-            r_lower = role.lower()
-            
-            if role == "loader_radio":
-                if "loader" not in ai_crew:
-                    ai_crew["loader"] = []
-                ai_crew["loader"].append(skills[:6])
-                
-                if "loader" not in ai_crew_also:
-                    ai_crew_also["loader"] = []
-                ai_crew_also["loader"].append(skills[6:10])
-            elif role == "loader_2" and len(skills) > 6:
-                if "loader" not in ai_crew_also:
-                    ai_crew_also["loader"] = []
-                ai_crew_also["loader"].append(skills[6:])
-                if "loader" not in ai_crew:
-                    ai_crew["loader"] = []
-                ai_crew["loader"].append(skills[:6])
-            elif role == "loader_1" or role == "loader_2":
-                r_lower = "loader"
-                if r_lower not in ai_crew:
-                    ai_crew[r_lower] = []
-                ai_crew[r_lower].append(skills[:6] if len(skills) > 6 else skills)
-            else:
-                import re as _re
-                r_lower = _re.sub(r'_\d+$', '', r_lower)
-                if "radio" in r_lower or "radioman" in r_lower: r_lower = "radioman"
-                elif "loader" in r_lower: r_lower = "loader"
-                elif "gunner" in r_lower: r_lower = "gunner"
-                elif "driver" in r_lower: r_lower = "driver"
-                elif "commander" in r_lower: r_lower = "commander"
-                if r_lower not in ai_crew:
-                    ai_crew[r_lower] = []
-                ai_crew[r_lower].append(skills)
-            
+
+        crew_slots_data = self._compute_crew_slots(crew_rows, build_data.get("crew") or [])
         crew_slots = []
-        for i, (member, _) in enumerate(crew_rows):
+        for sd in crew_slots_data:
             slot = tk.Frame(crew_body, bg="#111111", bd=0, relief="flat")
             row = tk.Frame(slot, bg="#111111")
             row.pack(side="top", pady=(0, 3))
-            
-            role_str = member.get("role", "commander")
-            primary_r_icon = role_str.lower()
-            if "loader_radio" in primary_r_icon:
-                primary_r_icon = "loader"
-            elif "radio" in primary_r_icon or "radioman" in primary_r_icon:
-                primary_r_icon = "radioman"
-            elif "loader" in primary_r_icon:
-                primary_r_icon = "loader"
-            elif "gunner" in primary_r_icon:
-                primary_r_icon = "gunner"
-            elif "driver" in primary_r_icon:
-                primary_r_icon = "driver"
-            elif "commander" in primary_r_icon:
-                primary_r_icon = "commander"
-            
-            also_roles = member.get("also") or []
-            
+
+            primary_r_icon = sd["role_icon"]
+
             role_box = tk.Frame(row, bg="#111111", bd=0, relief="flat", width=40, height=40)
             role_box.pack(side="left", padx=(0, 3))
             role_box.pack_propagate(False)
@@ -2587,15 +2929,8 @@ class StatsAI:
                 role_lbl.config(image=role_photo)
                 role_lbl.image = role_photo
             role_lbl.pack(expand=True)
-            
-            for sec_role in also_roles:
-                sec_icon = sec_role.lower()
-                if "loader" in sec_icon: sec_icon = "loader"
-                if "radio" in sec_icon or "radioman" in sec_icon: sec_icon = "radioman"
-                if "gunner" in sec_icon: sec_icon = "gunner"
-                if "driver" in sec_icon: sec_icon = "driver"
-                if "commander" in sec_icon: sec_icon = "commander"
-                
+
+            for sec_icon in sd["also_icons"]:
                 sec_box = tk.Frame(row, bg="#111111", bd=0, relief="flat", width=40, height=40)
                 sec_box.pack(side="left", padx=(0, 3))
                 sec_box.pack_propagate(False)
@@ -2605,45 +2940,10 @@ class StatsAI:
                     sec_lbl.config(image=sec_photo)
                     sec_lbl.image = sec_photo
                 sec_lbl.pack(expand=True)
-                
-            primary_skills = []
-            secondary_skills = []
-            original_role = member.get("role", "").lower()
-            
-            roles_to_check = [primary_r_icon] + [sr.lower() for sr in also_roles]
-            for idx, r in enumerate(roles_to_check):
-                is_primary = (idx == 0)
-                if "loader_radio" in original_role:
-                    if ai_crew.get("loader") and ai_crew["loader"]:
-                        primary_skills = ai_crew["loader"].pop(0)
-                    if ai_crew_also.get("loader") and ai_crew_also["loader"]:
-                        secondary_skills = ai_crew_also["loader"].pop(0)
-                else:
-                    if "radio" in r or "radioman" in r: r = "radioman"
-                    elif "loader" in r: r = "loader"
-                    elif "gunner" in r: r = "gunner"
-                    elif "driver" in r: r = "driver"
-                    elif "commander" in r: r = "commander"
-                    
-                    target = primary_skills if is_primary else secondary_skills
-                    if r in ai_crew and ai_crew[r]:
-                        target.extend(ai_crew[r].pop(0))
-                    if r in ai_crew_also and ai_crew_also[r]:
-                        secondary_skills.extend(ai_crew_also[r].pop(0))
-            
-            seen_p = set()
-            clean_primary = []
-            for sk in primary_skills:
-                if sk not in seen_p:
-                    seen_p.add(sk)
-                    clean_primary.append(sk)
-            seen_s = set()
-            clean_secondary = []
-            for sk in secondary_skills:
-                if sk not in seen_s:
-                    seen_s.add(sk)
-                    clean_secondary.append(sk)
-            
+
+            clean_primary = sd["primary"]
+            clean_secondary = sd["secondary"]
+
             for sk in clean_primary:
                 sk_box = tk.Frame(row, bg="#2a1a1a", bd=1, relief="flat", width=40, height=40)
                 sk_box.pack(side="left", padx=(0, 3))
@@ -2681,44 +2981,14 @@ class StatsAI:
         self._layout_tile_grid(crew_body, crew_slots, min_cell=9999, gap=0, stretch=False)
 
         fm_raw = build_data.get("field_mods", [])
-        
-        fm_data = []
-        if isinstance(fm_raw, list):
-            for item in fm_raw:
-                if isinstance(item, str):
-                    fm_data.append(item)
-                elif isinstance(item, dict):
-                    fm_data.extend(item.keys())
-        elif isinstance(fm_raw, dict):
-            mods = fm_raw.get("mods", [])
-            if isinstance(mods, list):
-                for item in mods:
-                    if isinstance(item, dict):
-                        fm_data.extend(item.keys())
-        
+
         fm_slots = []
-        ai_fm_icons = []
-        for text in fm_data:
-            if isinstance(text, str):
-                try:
-                    icon = self._map_ai_fm_text_to_icon(text)
-                    if icon:
-                        ai_fm_icons.append(icon)
-                except:
-                    pass
-        
-        for pair in fm_pairs:
-            if len(pair) != 2:
-                continue
-            mod_left, mod_right = pair[0], pair[1]
-            is_left  = mod_left  in ai_fm_icons
-            is_right = mod_right in ai_fm_icons
-            if not is_left and not is_right:
-                is_left = True
-            
+        fm_sel = self._compute_field_mods(fm_raw, fm_pairs)
+
+        for fm in fm_sel:
             pair_frame = tk.Frame(fm_body, bg="#111111", bd=0, relief="flat")
             
-            for mod_id, is_selected in ((mod_left, is_left), (mod_right, is_right)):
+            for mod_id, is_selected in ((fm["left"], fm["left_sel"]), (fm["right"], fm["right_sel"])):
                 bg_sel   = "#1a2e1a"
                 bg_dim   = "#0d1215"
                 bd_color = "#3a6a3a" if is_selected else "#222222"
