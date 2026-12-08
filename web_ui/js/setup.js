@@ -144,6 +144,8 @@ async function setupOpenTank(tag) {
   document.getElementById("tankSearch").hidden = true;
   document.getElementById("btnSetupBack").hidden = false;
   document.getElementById("tankDetail").hidden = false;
+  const sv = document.getElementById("setupView");
+  if (sv) sv.scrollTop = 0;
   setStatus("setup: " + (t.name || tag));
 }
 
@@ -187,16 +189,25 @@ function renderTankDetail(t) {
   const flag = t.flag
     ? '<span class="tflag" style="background-image:url(/api/icons/' + s6esc(t.flag) + ')"></span>'
     : '<span class="tflag"></span>';
-  let h = '<div class="dhead">' + flag +
-    '<span class="droman">' + s6esc(t.roman) + "</span>" +
-    '<span class="dcls">' + s6esc(glyphs[t.cls] || t.cls) + "</span>" +
-    '<span class="dname">' + s6esc(t.name) + "</span>" +
-    (t.prem ? '<span class="dprem">PREM</span>' : "") +
-    '<span class="dtier dim">Tier ' + s6esc(t.roman) + "</span>" +
-    "</div>";
 
+  /* hero: великий образ танка + назва/метаданные (паритет з Tk-деталкою) */
+  let h = '<div class="dhero">' +
+    (t.icon
+      ? '<div class="dhero-img"><img src="/api/icons/' + s6esc(t.icon) + '" alt=""></div>'
+      : "") +
+    '<div class="dhero-info">' +
+      '<div class="dname">' + s6esc(t.name) + "</div>" +
+      '<div class="dmeta">' + flag +
+        '<span class="droman">' + s6esc(t.roman) + "</span>" +
+        '<span class="dcls">' + s6esc(glyphs[t.cls] || t.cls) + "</span>" +
+        (t.prem ? '<span class="dprem">PREM</span>' : "") +
+        '<span class="dtier dim">Tier ' + s6esc(t.roman) + "</span>" +
+      "</div>" +
+    "</div></div>";
+
+  let tth = "";
   if (t.tth_rows && t.tth_rows.length) {
-    h += '<div class="dgrid">' + t.tth_rows.map(r =>
+    tth = '<div class="dgrid">' + t.tth_rows.map(r =>
       '<div class="trow" title="' + s6esc(r.label) + '">' +
         (r.icon ? '<img src="/api/icons/' + s6esc(r.icon) + '" alt="">' : "") +
         '<span class="tlab dim">' + s6esc(r.label) + "</span>" +
@@ -204,17 +215,20 @@ function renderTankDetail(t) {
       "</div>").join("") + "</div>";
   }
 
-  h += s6section((t.sections || {}).equipment,
+  const loadout = s6section((t.sections || {}).equipment,
     s6itemsRow(t.equipment_1, "1", t.loadout_main) +
-    s6itemsRow(t.equipment_2, "2", t.loadout_alt));
-  h += s6section((t.sections || {}).consumables,
-    s6itemsRow(t.consumables_1, "1", t.loadout_main) +
-    s6itemsRow(t.consumables_2, "2", t.loadout_alt));
-  h += s6section((t.sections || {}).ammo, s6itemsRow(t.ammo, "", ""));
+    s6itemsRow(t.equipment_2, "2", t.loadout_alt)) +
+    s6section((t.sections || {}).consumables,
+      s6itemsRow(t.consumables_1, "1", t.loadout_main) +
+      s6itemsRow(t.consumables_2, "2", t.loadout_alt)) +
+    s6section((t.sections || {}).ammo, s6itemsRow(t.ammo, "", ""));
 
+  h += '<div class="dcols"><div>' + tth + "</div><div>" + loadout + "</div></div>";
+
+  let crewH = "";
   const crew = t.crew || [];
   if (crew.length) {
-    h += s6section((t.sections || {}).crew, crew.map(cd => {
+    crewH = s6section((t.sections || {}).crew, crew.map(cd => {
       const role = cd.role_icon
         ? '<img class="crole" src="/api/icons/' + s6esc(cd.role_icon) + '" alt="">'
         : '<span class="dim">' + s6esc(cd.role) + "</span>";
@@ -233,9 +247,10 @@ function renderTankDetail(t) {
     }).join(""));
   }
 
+  let fmH = "";
   const fms = t.field_mods || [];
   if (fms.length) {
-    h += s6section((t.sections || {}).field_mod, fms.map(fm => {
+    fmH = s6section((t.sections || {}).field_mod, fms.map(fm => {
       const li = fm.left || {};
       const ri = fm.right || {};
       const cell = (im, on) =>
@@ -243,6 +258,10 @@ function renderTankDetail(t) {
           (im.icon ? '<img src="/api/icons/' + s6esc(im.icon) + '" alt="">' : "") + "</span>";
       return '<div class="fmrow">' + cell(li, !!li.sel) + cell(ri, !!ri.sel) + "</div>";
     }).join(""));
+  }
+
+  if (crewH || fmH) {
+    h += '<div class="dcols"><div>' + crewH + "</div><div>" + fmH + "</div></div>";
   }
 
   el.innerHTML = h;

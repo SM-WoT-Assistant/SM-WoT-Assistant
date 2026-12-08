@@ -456,26 +456,40 @@ window.__e2e_6 = { done: false, steps: {} };
       E.tiles_back = await wait(function () { return tileCount() > 0; }, 5000);
     }
 
-    /* d4: tile -> detail (TTH + crew), back -> grid */
+    /* d4: tile -> detail (hero + TTH + crew), back -> grid.
+       ВАЖЛИВО: перевіряємо COMPUTED display, а не властивість .hidden —
+       баг 08.12.2026: display:grid перебивав [hidden], деталка малювалась
+       ПІД плитками, а assert на .hidden цього не ловив. */
     var t0 = document.querySelector("#tiles .tile");
     E.tile0 = !!t0;
     if (t0) {
       t0.click();
       E.detail_open = await wait(function () {
         var dd = el("tankDetail");
-        return !!dd && !dd.hidden && dd.innerHTML.length > 200;
+        return !!dd && getComputedStyle(dd).display !== "none"
+          && dd.innerHTML.length > 200;
       }, 6000);
       var dd = el("tankDetail");
       E.detail_len = dd ? dd.innerHTML.length : 0;
       E.back_visible = !!(el("btnSetupBack") && !el("btnSetupBack").hidden);
-      E.tiles_hidden = !!(el("tiles") && el("tiles").hidden);
+      E.tiles_hidden = !!el("tiles")
+        && getComputedStyle(el("tiles")).display === "none"
+        && getComputedStyle(el("setupFilters")).display === "none"
+        && getComputedStyle(el("tankSearch")).display === "none";
+      var dr = dd ? dd.getBoundingClientRect() : null;
+      E.detail_in_place = !!dr && dr.top < 250;
+      E.detail_has_hero = !!(dd && dd.querySelector(".dhero")
+        && dd.querySelector(".dhero-img img"));
+      E.detail_has_cols = !!(dd && dd.querySelector(".dcols"));
       E.detail_has_tth = !!(dd && dd.innerHTML.indexOf("dgrid") >= 0);
       E.detail_has_crew = !!(dd && dd.innerHTML.indexOf("crow") >= 0);
       E.detail_has_equip = !!(dd && dd.innerHTML.indexOf("dsec") >= 0);
       el("btnSetupBack").click();
       E.detail_closed = await wait(function () {
         var x = el("tankDetail");
-        return !!x && x.hidden && tileCount() > 0;
+        return !!x && getComputedStyle(x).display === "none"
+          && getComputedStyle(el("tiles")).display !== "none"
+          && tileCount() > 0;
       }, 5000);
     }
 
@@ -616,15 +630,21 @@ def section_live_js_ui() -> None:
               str(st.get("detail_len")))
         check("JS UI: back button visible",
               st.get("back_visible") is True, str(st))
-        check("JS UI: tiles hidden in detail",
+        check("JS UI: tiles hidden in detail (computed)",
               st.get("tiles_hidden") is True, str(st))
+        check("JS UI: detail replaces tiles in place",
+              st.get("detail_in_place") is True, str(st))
+        check("JS UI: detail has hero image",
+              st.get("detail_has_hero") is True, str(st))
+        check("JS UI: detail has columns",
+              st.get("detail_has_cols") is True, str(st))
         check("JS UI: detail has TTH grid",
               st.get("detail_has_tth") is True, str(st))
         check("JS UI: detail has crew rows",
               st.get("detail_has_crew") is True, str(st))
         check("JS UI: detail has sections",
               st.get("detail_has_equip") is True, str(st))
-        check("JS UI: back closes detail",
+        check("JS UI: back closes detail (computed)",
               st.get("detail_closed") is True, str(st))
 
         check("JS UI: body.v_ai removed on MAPS",
