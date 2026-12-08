@@ -572,13 +572,29 @@ web_bridge `_apply_endpoint` (undo формату "move", `painter.py` diff=0;
   `_finish_tank_detail` після `active_tank=tag`; JSON-ядра рівні web-відповіді).
   Регресії: 5d 49/49, 5c 41/0/1 SKIP, 5b 53/53, 5a 68/68, 4b 112/112,
   2 65/65, 4a PASS, coords 14/14.
-- Далі: Етап 7 (діалоги/F1/identity/settings/splash/auto-update).
+- Далі: Етап 7 — **виконано 08.12.2026** (див. секцію 7 нижче; auto-update/splash → Етап 8).
 
 ### Етап 6 — SETUP view (`stats_ai.py`)
 (виконано — див. секцію 6 вище; цей блок лишено як якір для індексу)
 
-### Етап 7 — Решта
-Діалоги (`dialog_utils`), F1-довідка, identity bar + реєстрація, групи + 60с синк, налаштування, splash, auto-update.
+### Етап 7 — Решта (виконано 08.12.2026)
+Реалізовано: **налаштування** (`GET/POST /api/settings` + `pick_wot_path`,
+web-модалка: 5 чекбоксів з персистом у settings.json, шлях WoT, посилання,
+версія), **identity** (`GET /api/identity`, `nick_available`,
+`POST {connect|disconnect|register|login|change|clear_register}` — дзеркало
+Tk-діалогів, модалки auth/connect-error/confirm/edit), **F1-довідка**
+(`help_system.web_help_data` — ті самі `app.t`-ключі, що й Tk-оверлей;
+`/api/help` → web-оверлей по F1/кнопці), **group sync 60с** (у web-режимі
+Tk-діалоги замінені SSE `groups_sync`/`groups_deleted`; логіка Update/Keep/
+Remove — core-методи `main._apply_group_sync/_apply_group_deleted`, спільні
+з Tk; ендпоінти `/api/groups/sync_apply|sync_deleted`), **topbar-кнопки**
+(btnMin → Win32 minimize shell-вікна, btnClose → WM_CLOSE → штатний
+`/api/web/closed` restore Tk, btnIdent/btnIdentEdit → identity-модалки).
+**Auto-update і splash — свідомо відкладено в Етап 8**: Tk-модалка оновлення
+працює як окреме вікно навіть у web-режимі; splash інтегрується з launcher.
+Гейт 7 (`test_stage7.py`): **56 PASS / 0 FAIL**. Регресії: 6 109/109,
+5d 49/49, 5c 41/0/1 SKIP, 5b 53/53, 5a 68/68, 4b 112/112, 2 65/65,
+4a PASS, coords 14/14.
 
 ### Етап 8 — Веб за замовчуванням
 tkinter-UI лишається під зворотнім флагом щонайменше один реліз.

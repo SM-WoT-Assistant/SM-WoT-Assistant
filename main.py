@@ -3226,6 +3226,52 @@ class WotAssistantHQ:
         except Exception as e:
             print(f"[GROUPS] Sync error: {e}")
 
+    def _apply_group_sync(self, pending):
+        """Core: завантажити оновлені групові схеми (Update із синк-діалогу).
+        Спільний для Tk-діалогу та web (Етап 7). Повертає к-сть оновлених."""
+        gid = self.active_group_id
+        updated = 0
+        schemes = firebase_groups.get_group_schemes(gid)
+        for drawing_id, _map_id, _updated_by in pending:
+            remote = schemes.get(drawing_id)
+            if remote and isinstance(remote.get("elements"), list):
+                self.painter._group_schemes[drawing_id] = remote
+                self.painter._group_schemes[drawing_id]["_synced_at"] = \
+                    remote.get("updated_at", "")
+                self.painter._scheme_downloaded_at[drawing_id] = \
+                    remote.get("updated_at", "")
+                updated += 1
+        self.painter.redraw()
+        self._save_group_schemes_to_cache()
+        if hasattr(self, 'palette') and self.palette and self.palette.winfo_exists():
+            self.palette._refresh_linked_schemes_list()
+        return updated
+
+    def _apply_group_deleted(self, deleted_ids, keep_local):
+        """Core: обробка видалених групових схем (Keep local copy / Remove).
+        Спільний для Tk-діалогу та web (Етап 7)."""
+        kept = 0
+        removed = 0
+        for drawing_id in deleted_ids:
+            scheme = self.painter._group_schemes.get(drawing_id)
+            if keep_local and scheme:
+                map_id = scheme.get("map_id", "")
+                elements = scheme.get("elements", [])
+                if isinstance(elements, list):
+                    self.painter.drawings[map_id] = \
+                        self.painter.drawings.get(map_id, []) + elements
+                    kept += 1
+            self.painter._group_schemes.pop(drawing_id, None)
+            self.painter._scheme_downloaded_at.pop(drawing_id, None)
+            removed += 1
+        if keep_local:
+            self.painter.data_mgr.save_drawings(self.painter.drawings)
+        self._save_group_schemes_to_cache()
+        self.painter.redraw()
+        if hasattr(self, 'palette') and self.palette and self.palette.winfo_exists():
+            self.palette._refresh_linked_schemes_list()
+        return kept, removed
+
     def _show_group_deleted_notification(self, deleted_ids):
         if not deleted_ids or not hasattr(self, 'painter') or not self.painter:
             return
@@ -3257,36 +3303,14 @@ class WotAssistantHQ:
 
         def do_keep():
             try:
-                for drawing_id in deleted_ids:
-                    scheme = self.painter._group_schemes.get(drawing_id)
-                    if not scheme:
-                        continue
-                    map_id = scheme.get("map_id", "")
-                    elements = scheme.get("elements", [])
-                    if not isinstance(elements, list):
-                        continue
-                    existing = self.painter.drawings.get(map_id, [])
-                    self.painter.drawings[map_id] = existing + elements
-                    del self.painter._group_schemes[drawing_id]
-                    self.painter._scheme_downloaded_at.pop(drawing_id, None)
-                self.painter.data_mgr.save_drawings(self.painter.drawings)
-                self._save_group_schemes_to_cache()
-                self.painter.redraw()
-                if hasattr(self, 'palette') and self.palette and self.palette.winfo_exists():
-                    self.palette._refresh_linked_schemes_list()
+                self._apply_group_deleted(deleted_ids, True)
             except Exception as e:
                 print(f"[GROUPS] Keep copy error: {e}")
             dlg.destroy()
 
         def do_remove():
             try:
-                for drawing_id in deleted_ids:
-                    self.painter._group_schemes.pop(drawing_id, None)
-                    self.painter._scheme_downloaded_at.pop(drawing_id, None)
-                self._save_group_schemes_to_cache()
-                self.painter.redraw()
-                if hasattr(self, 'palette') and self.palette and self.palette.winfo_exists():
-                    self.palette._refresh_linked_schemes_list()
+                self._apply_group_deleted(deleted_ids, False)
             except Exception as e:
                 print(f"[GROUPS] Remove error: {e}")
             dlg.destroy()
@@ -3342,23 +3366,10 @@ class WotAssistantHQ:
 
         result = [False]
 
-        gid = self.active_group_id
         def do_update():
             result[0] = True
             try:
-                schemes = firebase_groups.get_group_schemes(gid)
-                for drawing_id, _, _ in pending:
-                    remote = schemes.get(drawing_id)
-                    if remote and isinstance(remote.get("elements"), list):
-                        self.painter._group_schemes[drawing_id] = remote
-                        self.painter._group_schemes[drawing_id]["_synced_at"] = \
-                            remote.get("updated_at", "")
-                        self.painter._scheme_downloaded_at[drawing_id] = \
-                            remote.get("updated_at", "")
-                self.painter.redraw()
-                self._save_group_schemes_to_cache()
-                if hasattr(self, 'palette') and self.palette and self.palette.winfo_exists():
-                    self.palette._refresh_linked_schemes_list()
+                self._apply_group_sync(pending)
             except Exception as e:
                 print(f"[GROUPS] Update error: {e}")
             dlg.destroy()

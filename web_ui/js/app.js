@@ -81,12 +81,11 @@ $("#colorPrev").style.color = curColor;
 
 /* inert topbar / action buttons announce themselves (btnToken знято в 5e —
    він має реальний обробник: копіювання invite-коду) */
-["btnGear", "btnMin", "btnClose",
- "btnIdent", "btnIdentEdit", "btnDelete", "btnClear", "btnAll"]
+["btnDelete", "btnClear", "btnAll"]
  .forEach(id => {
   const el = document.getElementById(id);
   if (el) el.addEventListener("click", () => setStatus("click: " + (el.textContent || id).trim()));
-});
+ });
 
 /* battle-mode radios: highlight + status + scheme list filter (map×mode, #1942) */
 $$('input[name="bmode"]').forEach(r => r.addEventListener("change", () => {
@@ -98,6 +97,7 @@ $$('input[name="bmode"]').forEach(r => r.addEventListener("change", () => {
 window.__KEYLOG = [];
 document.addEventListener("keydown", e => {
   window.__KEYLOG.push(e.code || e.key);
+  if (e.code === "F1") { e.preventDefault(); s7OpenHelp(); return; }
   setStatus("key: " + (e.code || e.key));
 });
 
@@ -232,6 +232,395 @@ async function loadSchemes(selectName) {
 }
 
 /* SSE events from the bridge (view switches, battle lifecycle) */
+/* ================= Stage 7: settings / identity / help / groups sync ====== */
+async function s7post(path, data) {
+  try {
+    const r = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data || {}),
+    });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (_) { return null; }
+}
+
+function s7Minimize() { s7post("/api/web/minimize", {}); }
+function s7CloseWindow() { s7post("/api/web/close", {}); }
+
+/* ---------------- settings (gear) ---------------- */
+async function s7OpenSettings() {
+  const d = await jget("/api/settings");
+  if (!d || d.error) { setStatus("settings: offline"); return; }
+  openModal({
+    title: "Settings",
+    bodyFn: (body) => {
+      const mk = (label, key, value) => {
+        const lab = document.createElement("label");
+        lab.className = "s7chk";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = !!value;
+        cb.addEventListener("change", async () => {
+          const r = await s7post("/api/settings", { key: key, value: cb.checked });
+          if (!r || r.ok === false) {
+            cb.checked = !cb.checked;
+            setStatus("settings: error");
+          } else {
+            setStatus("settings: " + key + "=" + cb.checked);
+          }
+        });
+        const sp = document.createElement("span");
+        sp.textContent = label;
+        lab.appendChild(cb);
+        lab.appendChild(sp);
+        body.appendChild(lab);
+      };
+      mk("Auto window size", "auto_window_size", d.auto_window_size);
+      mk("Auto update", "auto_update", d.auto_update);
+      mk("Launch on game start", "launch_on_game_start", d.launch_on_game_start);
+      mk("Start minimized", "start_minimized", d.start_minimized);
+      mk("Close with game", "close_with_game", d.close_with_game);
+
+      const pr = document.createElement("div");
+      pr.className = "s7path";
+      const pl = document.createElement("div");
+      pl.className = "dim";
+      pl.textContent = "WoT path: " + (d.wot_path || "\u2014");
+      const pb = document.createElement("button");
+      pb.className = "alt";
+      pb.textContent = "Change";
+      pb.addEventListener("click", async () => {
+        await s7post("/api/settings", { action: "pick_wot_path" });
+        setStatus("settings: choose WoT folder in the dialog");
+        setTimeout(async () => {
+          const d2 = await jget("/api/settings");
+          if (d2 && !d2.error) pl.textContent = "WoT path: " + (d2.wot_path || "\u2014");
+        }, 2500);
+      });
+      pr.appendChild(pl);
+      pr.appendChild(pb);
+      body.appendChild(pr);
+
+      const links = document.createElement("div");
+      links.className = "s7links";
+      [["Website", "https://sm-wot-assistant.web.app"],
+       ["wotmapsbyyaya.com", "https://wotmapsbyyaya.com/maps"]].forEach(([txt, url]) => {
+        const a = document.createElement("a");
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.textContent = txt;
+        links.appendChild(a);
+      });
+      body.appendChild(links);
+      const ver = document.createElement("div");
+      ver.className = "dim s7ver";
+      ver.textContent = "v" + (d.version || "");
+      body.appendChild(ver);
+    },
+    buttons: [{ label: "Close", cls: "alt", value: null }],
+  });
+}
+
+/* ---------------- identity ---------------- */
+async function s7IdentityAction() {
+  const d = await jget("/api/identity");
+  if (!d || d.error) { setStatus("identity: offline"); return; }
+  if (d.connected) { s7ConfirmDisconnect(); return; }
+  if (d.registered) { await s7Connect(); return; }
+  s7OpenAuth();
+}
+
+async function s7Connect() {
+  setStatus("identity: connecting\u2026");
+  const r = await s7post("/api/identity", { action: "connect" });
+  if (r && r.ok) {
+    setStatus("identity: connected");
+    await loadState();
+    return;
+  }
+  const msg = (r && (r.msg || r.error)) || "connect failed";
+  setStatus("identity: " + msg);
+  openModal({
+    title: "Connect error",
+    bodyFn: (b) => {
+      const e = document.createElement("div");
+      e.className = "merr";
+      e.textContent = msg;
+      b.appendChild(e);
+    },
+    buttons: [
+      { label: "Clear & Register", cls: "alt", value: "clear" },
+      { label: "Retry", cls: "", value: "retry" },
+      { label: "Cancel", cls: "alt", value: null },
+    ],
+    onButton: async (v) => {
+      if (v === "retry") { setTimeout(s7Connect, 0); return true; }
+      if (v === "clear") {
+        await s7post("/api/identity", { action: "clear_register" });
+        setTimeout(s7OpenAuth, 0);
+        return true;
+      }
+      return true;
+    },
+  });
+}
+
+function s7ConfirmDisconnect() {
+  openModal({
+    title: "Disconnect",
+    bodyFn: (b) => {
+      const d = document.createElement("div");
+      d.textContent = "Disconnect from the account?";
+      b.appendChild(d);
+    },
+    buttons: [
+      { label: "Yes", cls: "", value: true },
+      { label: "No", cls: "alt", value: null },
+    ],
+    onButton: async (v) => {
+      if (v) {
+        await s7post("/api/identity", { action: "disconnect" });
+        setStatus("identity: disconnected");
+        await loadState();
+      }
+      return true;
+    },
+  });
+}
+
+function s7OpenAuth() {
+  openModal({
+    title: "Account",
+    bodyFn: (b) => {
+      const nick = document.createElement("input");
+      nick.type = "text";
+      nick.id = "s7Nick";
+      nick.placeholder = "Nickname";
+      const pin = document.createElement("input");
+      pin.type = "password";
+      pin.id = "s7Pin";
+      pin.placeholder = "PIN (4 digits)";
+      pin.maxLength = 4;
+      const err = document.createElement("div");
+      err.className = "merr";
+      err.id = "s7AuthErr";
+      b.appendChild(nick);
+      b.appendChild(pin);
+      b.appendChild(err);
+      let t = null;
+      nick.addEventListener("input", () => {
+        clearTimeout(t);
+        const v = nick.value.trim();
+        if (v.length < 2) { nick.style.borderColor = ""; return; }
+        t = setTimeout(async () => {
+          const r = await jget("/api/identity/nick_available?nick=" +
+                               encodeURIComponent(v));
+          if (!r || r.ok === false) { nick.style.borderColor = ""; return; }
+          nick.style.borderColor = r.available ? "#446644" : "#a33";
+        }, 400);
+      });
+      setTimeout(() => nick.focus(), 50);
+    },
+    buttons: [
+      { label: "Login", cls: "", value: "login" },
+      { label: "Register", cls: "alt", value: "register" },
+      { label: "Cancel", cls: "alt", value: null },
+    ],
+    onButton: async (v) => {
+      if (!v) return true;
+      const nick = document.getElementById("s7Nick");
+      const pin = document.getElementById("s7Pin");
+      const err = document.getElementById("s7AuthErr");
+      const n = (nick.value || "").trim();
+      const p = (pin.value || "").trim();
+      if (!n || !p) { err.textContent = "Nickname and PIN are required"; return false; }
+      const r = await s7post("/api/identity", { action: v, nick: n, pin: p });
+      if (!r || r.ok === false) {
+        err.textContent = (r && (r.msg || r.error)) || "failed";
+        return false;
+      }
+      setStatus("identity: " + (v === "login" ? "logged in" : "registered"));
+      await loadState();
+      return true;
+    },
+  });
+}
+
+async function s7OpenEdit() {
+  const d = await jget("/api/identity");
+  if (!d || !d.registered) { s7OpenAuth(); return; }
+  openModal({
+    title: "Edit account",
+    bodyFn: (b) => {
+      const nick = document.createElement("input");
+      nick.type = "text";
+      nick.id = "s7ENick";
+      nick.value = d.nickname || "";
+      const pin = document.createElement("input");
+      pin.type = "password";
+      pin.id = "s7EPin";
+      pin.placeholder = "Current PIN";
+      pin.maxLength = 4;
+      const np = document.createElement("input");
+      np.type = "password";
+      np.id = "s7ENewPin";
+      np.placeholder = "New PIN (optional, 4 digits)";
+      np.maxLength = 4;
+      const err = document.createElement("div");
+      err.className = "merr";
+      err.id = "s7EditErr";
+      b.appendChild(nick);
+      b.appendChild(pin);
+      b.appendChild(np);
+      b.appendChild(err);
+      setTimeout(() => pin.focus(), 50);
+    },
+    buttons: [
+      { label: "Save", cls: "", value: true },
+      { label: "Cancel", cls: "alt", value: null },
+    ],
+    onButton: async (v) => {
+      if (!v) return true;
+      const n = (document.getElementById("s7ENick").value || "").trim();
+      const p = (document.getElementById("s7EPin").value || "").trim();
+      const np = (document.getElementById("s7ENewPin").value || "").trim();
+      const err = document.getElementById("s7EditErr");
+      if (!p) { err.textContent = "Current PIN is required"; return false; }
+      if (np && !/^[0-9]{4}$/.test(np)) {
+        err.textContent = "New PIN must be 4 digits";
+        return false;
+      }
+      const r = await s7post("/api/identity",
+                             { action: "change", nick: n, pin: p, new_pin: np });
+      if (!r || r.ok === false) {
+        err.textContent = (r && (r.msg || r.error)) || "failed";
+        return false;
+      }
+      setStatus("identity: saved");
+      await loadState();
+      return true;
+    },
+  });
+}
+
+/* ---------------- help overlay (F1) ---------------- */
+async function s7OpenHelp() {
+  const w = $("#modalWrap");
+  if (w && !w.hidden) return;
+  const d = await jget("/api/help");
+  if (!d || d.error) { setStatus("help: offline"); return; }
+  openModal({
+    title: d.title || "Help",
+    wide: true,
+    bodyFn: (body) => {
+      const wrap = document.createElement("div");
+      wrap.className = "s7help";
+      (d.columns || []).forEach(col => {
+        const c = document.createElement("div");
+        c.className = "s7hcol";
+        (col || []).forEach(it => {
+          let h;
+          if (it.section) {
+            h = document.createElement("div");
+            h.className = "s7hsec";
+            h.textContent = it.section;
+          } else if (it.row) {
+            h = document.createElement("div");
+            h.className = "s7hrow";
+            const k = document.createElement("span");
+            k.className = "s7hk";
+            k.textContent = it.row[0] || "";
+            const v = document.createElement("span");
+            v.className = "s7hd";
+            v.textContent = it.row[1] || "";
+            h.appendChild(k);
+            h.appendChild(v);
+          } else if (it.hint) {
+            h = document.createElement("div");
+            h.className = "s7hhint";
+            h.textContent = it.hint;
+          } else if (it.close) {
+            h = document.createElement("div");
+            h.className = "s7hclose";
+            h.textContent = it.close;
+          }
+          if (h) c.appendChild(h);
+        });
+        wrap.appendChild(c);
+      });
+      const disc = document.createElement("div");
+      disc.className = "s7hdisc";
+      disc.textContent = d.disclaimer || "";
+      wrap.appendChild(disc);
+      body.appendChild(wrap);
+    },
+    buttons: [{ label: "Close", cls: "alt", value: null }],
+  });
+}
+
+/* ---------------- group sync notifications ---------------- */
+function s7OpenGroupSync(pending) {
+  if (!pending || !pending.length) return;
+  const first = pending[0];
+  const mapName = first[3] || first[1] || "";
+  const count = pending.length;
+  const msg = "Scheme" + (count > 1 ? "s" : "") + " on " + mapName +
+    (count > 1 ? " (+" + (count - 1) + " more)" : "") +
+    " updated by " + (first[2] || "officer") + ". Download now?";
+  openModal({
+    title: "Scheme Update Available",
+    bodyFn: (b) => {
+      const d = document.createElement("div");
+      d.textContent = msg;
+      b.appendChild(d);
+    },
+    buttons: [
+      { label: "Update", cls: "", value: "update" },
+      { label: "Later", cls: "alt", value: null },
+    ],
+    onButton: async (v) => {
+      if (v === "update") {
+        const r = await s7post("/api/groups/sync_apply", { pending: pending });
+        setStatus("groups: updated " + ((r && r.updated) || 0));
+      }
+      return true;
+    },
+  });
+}
+
+function s7OpenGroupDeleted(ids) {
+  if (!ids || !ids.length) return;
+  openModal({
+    title: "Scheme Deleted",
+    bodyFn: (b) => {
+      const d = document.createElement("div");
+      d.textContent = ids.length + " group scheme" + (ids.length > 1 ? "s" : "") +
+        " deleted by commander.";
+      b.appendChild(d);
+    },
+    buttons: [
+      { label: "Keep local copy", cls: "alt", value: "keep" },
+      { label: "Remove", cls: "", value: "remove" },
+    ],
+    onButton: async (v) => {
+      if (v) {
+        await s7post("/api/groups/sync_deleted", { action: v, ids: ids });
+        setStatus("groups: " + v);
+      }
+      return true;
+    },
+  });
+}
+
+/* ---------------- topbar wiring (Stage 7) ---------------- */
+document.getElementById("btnGear").addEventListener("click", () => s7OpenSettings());
+document.getElementById("btnMin").addEventListener("click", () => s7Minimize());
+document.getElementById("btnClose").addEventListener("click", () => s7CloseWindow());
+document.getElementById("btnIdent").addEventListener("click", () => s7IdentityAction());
+document.getElementById("btnIdentEdit").addEventListener("click", () => s7OpenEdit());
+
 function connectEvents() {
   try {
     const es = new EventSource("/events");
@@ -250,6 +639,13 @@ function connectEvents() {
       $("#hangar").classList.remove("battle");
       setStatus("event: battle_end");
     });
+    es.addEventListener("groups_sync", e => {
+      try { s7OpenGroupSync(JSON.parse(e.data).pending); } catch (_) {}
+    });
+    es.addEventListener("groups_deleted", e => {
+      try { s7OpenGroupDeleted(JSON.parse(e.data).ids); } catch (_) {}
+    });
+    es.addEventListener("help", () => { s7OpenHelp(); });
     es.onerror = () => setStatus("bridge: sse reconnecting…");
   } catch (_) { /* EventSource unavailable — page still works read-only */ }
 }

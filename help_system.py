@@ -221,3 +221,76 @@ class HelpManager:
         tk.Label(fr_s11, text=chr(0xF14A), font=("FontAwesome", 10), bg=bg, fg="#aaa").pack(side="left")
         tk.Label(fr_s11, text=" " + self.app.t('ui', 'auto_window_size'), font=("Arial", 9, "bold"), bg=bg, fg=hotkey_fg).pack(side="left")
         r_frow(fr_s11, self.app.t('ui', 'help_setting_auto_window_size'))
+
+def web_help_data(app):
+    """Дані довідки для web-оверлею (Етап 7). Ті самі ключі app.t, що й
+    Tk-оверлей (HelpManager._build_ui) — тримайте обидва блоки синхронними.
+    Формат: {title, disclaimer, columns: [[{section}|{row:[hk,desc]}|{hint}]]}"""
+    t = lambda k: app.t('ui', k)
+    left = [
+        {"section": t('help_section_editor')},
+        {"row": ["F10", t('help_f10')]},
+        {"hint": t('help_restore_btn')},
+        {"row": ["F1", t('help_f1')]},
+        {"row": [t('help_hotkey_lmb_ctrl'), t('help_drag_window')]},
+        {"row": [t('help_hotkey_lmb_corner'), t('help_grip_resize')]},
+        {"row": ["Ctrl + \u2191 / \u2193", t('help_window_resize')]},
+        {"section": t('help_section_draw')},
+        {"row": [t('help_hotkey_lmb_drag'), t('help_lmb_drag')]},
+        {"row": ["V", t('help_tool_v')]},
+        {"row": [t('help_hotkey_tool_move'), t('help_tool_move')]},
+        {"row": [t('help_hotkey_shift_lmb'), t('help_multi_select')]},
+        {"row": [t('help_hotkey_arrow_tip'), t('help_ctrl_arrow_drag')]},
+        {"row": [t('help_hotkey_right_click'), t('help_right_click')]},
+        {"row": ["Ctrl + \u2191", t('help_ctrl_up')]},
+        {"row": ["Ctrl + \u2193", t('help_ctrl_down')]},
+        {"row": ["Del / Esc", t('help_del_esc')]},
+        {"row": ["Ctrl + Z", t('help_ctrl_z')]},
+        {"row": ["Ctrl + A", t('help_select_all')]},
+        {"row": ["Ctrl + C", t('help_copy')]},
+        {"row": ["Ctrl + V", t('help_paste')]},
+        {"section": t('help_section_palette')},
+        {"row": [t('help_hotkey_row1'), t('help_palette_row1')]},
+        {"row": [t('help_hotkey_row2'), t('help_palette_row2')]},
+        {"row": [t('help_hotkey_size'), t('help_size_slider')]},
+        {"row": [t('help_hotkey_delete'), t('help_palette_delete')]},
+        {"row": [t('help_hotkey_status_row'), t('help_palette_status')]},
+        {"row": [t('help_hotkey_click_empty'), t('help_palette_click_empty')]},
+        {"section": t('help_section_io')},
+        {"row": [t('help_hotkey_publish'), t('help_publish_map')]},
+        {"row": [t('help_hotkey_publish_all'), t('help_publish_all')]},
+        {"row": [t('save_btn').upper(), t('help_export')]},
+        {"row": [t('load_btn').upper(), t('help_import')]},
+        {"close": t('help_close')},
+    ]
+    right = [
+        {"section": t('help_section_filters')},
+        {"row": [t('battle_mode_label'), t('help_filter_mode')]},
+        {"row": [t('vehicle_class_label'), t('help_filter_class')]},
+        {"section": t('help_section_saved_schemes')},
+        {"row": [t('help_hotkey_scheme_list'), t('help_saved_schemes')]},
+        {"row": [t('new_scheme_btn'), t('help_new_scheme_btn')]},
+        {"row": [t('help_scheme_rclick_key'), t('help_scheme_rclick')]},
+        {"section": t('help_section_groups')},
+        {"row": [t('help_group_filter_label'), t('help_group_filter_desc')]},
+        {"row": [t('group_create'), t('help_group_create_desc')]},
+        {"row": [t('group_join'), t('help_group_join_desc')]},
+        {"row": [t('group_manage'), t('help_group_manage_desc')]},
+        {"row": [t('publish_map'), t('help_group_publish_desc')]},
+        {"row": [t('community_btn'), t('help_download_community')]},
+        {"row": [t('help_hotkey_hide'), t('help_scheme_hide')]},
+        {"row": [t('help_hotkey_link'), t('help_group_link')]},
+        {"row": [t('btn_delete_group'), t('help_group_delete')]},
+        {"section": t('help_section_settings')},
+        {"row": [t('auto_update'), t('help_setting_auto_update')]},
+        {"row": [t('launch_on_game_start'), t('help_setting_launch_on_game_start')]},
+        {"row": [t('start_minimized'), t('help_setting_start_minimized')]},
+        {"row": [t('close_with_game'), t('help_setting_close_with_game')]},
+        {"row": [t('set_wot_path'), t('help_setting_set_wot_path')]},
+        {"row": [t('auto_window_size'), t('help_setting_auto_window_size')]},
+    ]
+    return {
+        "title": t('help_title').format(version=config.load_version()),
+        "disclaimer": t('wargaming_disclaimer'),
+        "columns": [left, right],
+    }

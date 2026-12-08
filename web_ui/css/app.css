@@ -536,3 +536,37 @@ body.v_ai #palette, body.v_ai #bottom { display: none; }
 .fmi { display: inline-flex; padding: 3px; border: 1px solid transparent; border-radius: 4px; }
 .fmi img { width: 28px; height: 28px; object-fit: contain; }
 .fmi.on { border-color: var(--acc); background: var(--acc2); }
+
+/* ============================ STAGE 7 MODALS ============================ */
+.s7chk {
+  display: flex; align-items: center; gap: 8px; padding: 4px 0;
+  font-size: 13px; color: var(--fg); cursor: pointer;
+}
+.s7chk input { accent-color: #66cc66; }
+.s7path {
+  display: flex; align-items: center; gap: 10px; justify-content: space-between;
+  margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.s7links { display: flex; gap: 14px; margin-top: 8px; font-size: 12px; }
+.s7links a { color: #66aaff; text-decoration: none; }
+.s7links a:hover { text-decoration: underline; }
+.s7ver { margin-top: 8px; font-size: 11px; }
+.s7help {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px 22px;
+  max-height: 62vh; overflow: auto;
+}
+.s7hcol { display: flex; flex-direction: column; gap: 3px; }
+.s7hsec {
+  color: var(--acc); font: bold 12px "Segoe UI", sans-serif;
+  margin: 8px 0 2px; text-transform: uppercase; letter-spacing: .5px;
+}
+.s7hrow { display: flex; gap: 8px; font-size: 12px; align-items: baseline; }
+.s7hk { flex: 0 0 auto; min-width: 74px; color: #fff; font-weight: 600; }
+.s7hd { color: #aaa; }
+.s7hhint { font-size: 11px; color: #666; }
+.s7hclose { margin-top: 8px; font-size: 12px; color: #888; }
+.s7hdisc {
+  grid-column: 1 / -1; font-size: 10px; color: #555;
+  margin-top: 8px; text-align: center;
+}

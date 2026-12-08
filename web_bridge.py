@@ -22,6 +22,7 @@ Tk-стан (StringVar/BooleanVar, малювання) читається ТІЛ
 """
 import json
 import os
+import ctypes
 import queue
 import re
 import threading
@@ -127,6 +128,28 @@ class _WebCanvasProxy:
 
     def __getattr__(self, name):
         return getattr(object.__getattribute__(self, "_real"), name)
+
+
+def _find_shell_hwnd():
+    """HWND web-shell вікна (pywebview spike A) — minimize/close з UI
+    (Етап 7). Заголовок містить 'spike A' (ем-даш не критичний: lower)."""
+    u = ctypes.windll.user32
+    found = []
+    try:
+        EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p,
+                                      ctypes.c_void_p)
+
+        def _cb(hwnd, _lp):
+            buf = ctypes.create_unicode_buffer(256)
+            u.GetWindowTextW(hwnd, buf, 256)
+            if "spike a" in buf.value.lower():
+                found.append(hwnd)
+            return True
+
+        u.EnumWindows(EnumProc(_cb), 0)
+    except Exception:
+        return 0
+    return found[0] if found else 0
 
 
 class Bridge:
@@ -409,6 +432,40 @@ class Bridge:
 
         global _PAINT_FLUSH
         _PAINT_FLUSH = _do_flush
+
+        # Stage 7 (08.12.2026): у web-режимі Tk-діалоги синку груп і довідки
+        # не показуємо — шлемо SSE, модалки рендерить сторінка. Логіка
+        # sync/deleted — у core-методах main (спільні з Tk-діалогами).
+        def _web_group_sync(pending):
+            try:
+                items = [[str(p[0]),
+                          str(p[1] if len(p) > 1 else ""),
+                          str(p[2] if len(p) > 2 else ""),
+                          config.MAP_NAMES_EN.get(
+                              str(p[1] if len(p) > 1 else ""),
+                              str(p[1] if len(p) > 1 else ""))]
+                         for p in (pending or [])]
+                emit("groups_sync", {"pending": items})
+            except Exception as e:
+                print(f"[WEB] groups_sync emit failed: {e}")
+
+        def _web_group_deleted(deleted_ids):
+            try:
+                emit("groups_deleted",
+                     {"ids": [str(x) for x in (deleted_ids or [])]})
+            except Exception as e:
+                print(f"[WEB] groups_deleted emit failed: {e}")
+
+        if hasattr(app, "_show_group_sync_notification"):
+            app._show_group_sync_notification = _web_group_sync
+        if hasattr(app, "_show_group_deleted_notification"):
+            app._show_group_deleted_notification = _web_group_deleted
+
+        hm = getattr(app, "help_manager", None)
+        if hm is not None:
+            def _web_help(*_a, **_k):
+                emit("help", {"open": True})
+            hm.toggle_overlay = _web_help
 
     def _paint_preview(self):
         """Drag-прев'ю БЕЗ читання canvas-тегів (фікс 03.12.2026).
@@ -1828,6 +1885,227 @@ class Bridge:
             except Exception as e:
                 return jsonify({"error": str(e)}), 503
             return jsonify(payload)
+
+        # ============= Stage 7: settings / identity / help / groups sync ====
+        _SETTING_VARS = {
+            "auto_window_size": "_auto_window_size_var",
+            "auto_update": "auto_update_var",
+            "launch_on_game_start": "_launch_on_game_start_var",
+            "start_minimized": "_start_minimized_var",
+            "close_with_game": "_close_with_game_var",
+        }
+
+        @flask_app.get("/api/settings")
+        def api_settings():
+            app_ = bridge.app
+
+            def work():
+                return {
+                    "version": config.load_version(),
+                    "wot_path": app_.settings.get("wot_path", "") or "",
+                    "auto_window_size": bool(app_._auto_window_size_var.get()),
+                    "auto_update": bool(app_.auto_update_var.get()),
+                    "launch_on_game_start":
+                        bool(app_._launch_on_game_start_var.get()),
+                    "start_minimized":
+                        bool(app_._start_minimized_var.get()),
+                    "close_with_game":
+                        bool(app_._close_with_game_var.get()),
+                }
+
+            try:
+                return jsonify(bridge.run_on_main(work))
+            except Exception as e:
+                return jsonify({"error": str(e)}), 503
+
+        @flask_app.post("/api/settings")
+        def api_settings_set():
+            d = request.get_json(silent=True) or {}
+            app_ = bridge.app
+            if d.get("action") == "pick_wot_path":
+                # нативний діалог Tk (окреме вікно) — не блокуємо Flask
+                try:
+                    bridge.run_on_main(
+                        lambda: app_.root.after(0, app_.ask_wot_path))
+                except Exception as e:
+                    return jsonify({"ok": False, "error": str(e)}), 503
+                return jsonify({"ok": True})
+            key = str(d.get("key") or "")
+            attr = _SETTING_VARS.get(key)
+            if not attr:
+                return jsonify({"ok": False, "error": "bad_key"}), 400
+
+            def work():
+                var = getattr(app_, attr)
+                var.set(bool(d.get("value")))
+                if key == "auto_window_size":
+                    app_._on_auto_window_size_toggle()
+                else:
+                    if key == "launch_on_game_start":
+                        app_._ensure_tray_watcher_running()
+                    app_.save_settings()
+                return bool(var.get())
+
+            try:
+                value = bridge.run_on_main(work)
+            except Exception as e:
+                return jsonify({"ok": False, "error": str(e)}), 503
+            return jsonify({"ok": True, "key": key, "value": value})
+
+        @flask_app.get("/api/identity")
+        def api_identity():
+            try:
+                import firebase_identity as fi
+                return jsonify({"registered": fi.is_registered(),
+                                "connected": fi.is_connected(),
+                                "nickname": fi.get_nickname() or ""})
+            except Exception as e:
+                return jsonify({"error": str(e)}), 503
+
+        @flask_app.get("/api/identity/nick_available")
+        def api_nick_available():
+            nick = (request.args.get("nick") or "").strip()
+            if len(nick) < 2:
+                return jsonify({"ok": False, "error": "too_short"}), 400
+            try:
+                import firebase_identity as fi
+                avail = bool(fi.check_nickname_available(nick))
+            except Exception as e:
+                return jsonify({"ok": False, "error": str(e)}), 503
+            return jsonify({"ok": True, "available": avail})
+
+        def _identity_change(fi, nick, pin, new_pin):
+            # дзеркало ui_manager._show_edit_dialog.do_save
+            app_ = bridge.app
+            if not pin:
+                return False, "Current PIN is required"
+            if new_pin and (len(new_pin) != 4 or not new_pin.isdigit()):
+                return False, "New PIN must be 4 digits"
+            try:
+                if not fi.verify_pin(pin):
+                    return False, app_.t('ui', 'wrong_pin')
+            except Exception:
+                return False, app_.t('ui', 'wrong_pin')
+            if nick and nick != fi.get_nickname():
+                if not fi.check_nickname_available(nick):
+                    return False, "Nickname is taken"
+                ok, msg = fi.change_nickname(nick, pin)
+                if not ok:
+                    return False, msg
+            if new_pin:
+                fi.change_pin(pin, new_pin)
+            return True, ""
+
+        @flask_app.post("/api/identity")
+        def api_identity_action():
+            d = request.get_json(silent=True) or {}
+            action = str(d.get("action") or "")
+            nick = str(d.get("nick") or "").strip()
+            pin = str(d.get("pin") or "").strip()
+            try:
+                import firebase_identity as fi
+                if action == "connect":
+                    ok, msg = fi.connect()
+                elif action == "disconnect":
+                    fi.disconnect()
+                    ok, msg = True, ""
+                elif action == "register":
+                    ok, msg = fi.register(nick, pin)
+                elif action == "login":
+                    ok, msg = fi.login(nick, pin)
+                elif action == "clear_register":
+                    # дзеркало Tk clear_and_register: видалити identity.json
+                    try:
+                        os.remove(os.path.join(config.USER_DATA_DIR,
+                                               "identity.json"))
+                    except Exception:
+                        pass
+                    ok, msg = True, ""
+                elif action == "change":
+                    ok, msg = _identity_change(
+                        fi, nick, pin,
+                        str(d.get("new_pin") or "").strip())
+                else:
+                    return jsonify({"ok": False, "error": "bad_action"}), 400
+                state = {"registered": fi.is_registered(),
+                         "connected": fi.is_connected(),
+                         "nickname": fi.get_nickname() or ""}
+            except Exception as e:
+                return jsonify({"ok": False, "error": str(e)}), 503
+            return jsonify({"ok": bool(ok), "msg": msg or "", **state})
+
+        @flask_app.get("/api/help")
+        def api_help():
+            try:
+                import help_system
+                return jsonify(bridge.run_on_main(
+                    lambda: help_system.web_help_data(bridge.app)))
+            except Exception as e:
+                return jsonify({"error": str(e)}), 503
+
+        @flask_app.post("/api/groups/sync_apply")
+        def api_groups_sync_apply():
+            d = request.get_json(silent=True) or {}
+            pending = []
+            for item in (d.get("pending") or []):
+                if isinstance(item, (list, tuple)) and len(item) >= 2:
+                    pending.append((str(item[0]), str(item[1]),
+                                    str(item[2] if len(item) > 2 else "")))
+            box = {}
+
+            def work():
+                box["updated"] = bridge.app._apply_group_sync(pending)
+                return True
+
+            try:
+                bridge.run_on_main(work)
+            except Exception as e:
+                return jsonify({"ok": False, "error": str(e)}), 503
+            return jsonify({"ok": True, "updated": box.get("updated", 0)})
+
+        @flask_app.post("/api/groups/sync_deleted")
+        def api_groups_sync_deleted():
+            d = request.get_json(silent=True) or {}
+            action = str(d.get("action") or "")
+            if action not in ("keep", "remove"):
+                return jsonify({"ok": False, "error": "bad_action"}), 400
+            ids = [str(x) for x in (d.get("ids") or [])]
+            box = {}
+
+            def work():
+                kept, removed = bridge.app._apply_group_deleted(
+                    ids, action == "keep")
+                box["kept"] = kept
+                box["removed"] = removed
+                return True
+
+            try:
+                bridge.run_on_main(work)
+            except Exception as e:
+                return jsonify({"ok": False, "error": str(e)}), 503
+            return jsonify({"ok": True, **box})
+
+        @flask_app.post("/api/web/minimize")
+        def api_web_minimize():
+            hwnd = _find_shell_hwnd()
+            if not hwnd:
+                return jsonify({"ok": False, "error": "no_shell"}), 404
+            try:
+                ctypes.windll.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+            except Exception as e:
+                return jsonify({"ok": False, "error": str(e)}), 503
+            return jsonify({"ok": True})
+
+        @flask_app.post("/api/web/close")
+        def api_web_close():
+            hwnd = _find_shell_hwnd()
+            if not hwnd:
+                return jsonify({"ok": False, "error": "no_shell"}), 404
+            try:
+                ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)
+            except Exception as e:
+                return jsonify({"ok": False, "error": str(e)}), 503
+            return jsonify({"ok": True})
 
         # /api/paint/display_list?map_id= ----------------------------------
         @flask_app.get("/api/paint/display_list")

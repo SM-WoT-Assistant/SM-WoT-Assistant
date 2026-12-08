@@ -4,6 +4,23 @@
 
 ## 08.12.2026
 
+- **Етап 7 веб-UI: налаштування / identity / F1-довідка / group sync / кнопки topbar.**
+  Bridge: `GET/POST /api/settings` (+`pick_wot_path`, 5 чекбоксів із
+  персистом через наявні HQ-методи), `GET /api/identity` +
+  `nick_available` + `POST` (connect/disconnect/register/login/change/
+  clear_register — дзеркало Tk-діалогів), `GET /api/help`
+  (`help_system.web_help_data` — спільні `app.t`-ключі з Tk-оверлеєм),
+  `POST /api/groups/sync_apply|sync_deleted` (core-методи
+  `main._apply_group_sync/_apply_group_deleted`, Tk-діалоги переведені на
+  них), `POST /api/web/minimize|close` (Win32 через `_find_shell_hwnd`).
+  Web-режим: Tk-діалоги синку груп і diamond F1 замінені SSE
+  (`groups_sync`/`groups_deleted`/`help`); модалки на `openModal`
+  (settings/auth/connect-error/disconnect-confirm/edit/help/sync/deleted),
+  F1-оверлей, кнопки gear/min/close/ident. Auto-update і splash свідомо
+  відкладено в Етап 8 (рішення користувача). Гейт 7 — **56 PASS / 0 FAIL**;
+  регресії: 6 109/109, 5d 49/49, 5c 41/0/1 SKIP, 5b 53/53, 5a 68/68,
+  4b 112/112 (один транзієнт mutex → ретрай), 2 65/65, 4a PASS, coords 14/14.
+
 - **SETUP: фільтри в один рядок з роздільниками; рівень без болду;
   рівномірні відступи плитки.**
   `#setupFilters` тепер flex-row (групи tier/class/nation в одному ряду;
