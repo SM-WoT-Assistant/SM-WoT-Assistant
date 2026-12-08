@@ -483,6 +483,12 @@ window.__e2e_6 = { done: false, steps: {} };
     E.name_nowrap = !!nm && getComputedStyle(nm).whiteSpace === "nowrap";
     var fl = t1 ? t1.querySelector(".tflag") : null;
     E.flag_w = fl ? Math.round(fl.getBoundingClientRect().width) : 0;
+    var meta = t1 ? t1.querySelector(".tmeta") : null;
+    E.meta_pad = meta
+      ? getComputedStyle(meta).paddingLeft + "/" + getComputedStyle(meta).paddingRight
+      : "";
+    var rm = t1 ? t1.querySelector(".troman") : null;
+    E.roman_fs = rm ? Math.round(parseFloat(getComputedStyle(rm).fontSize)) : 0;
     var ic = t1 ? t1.querySelector(".ticon") : null;
     E.icon_in_box = !!ic && !!tb && tb.contains(ic);
 
@@ -658,8 +664,12 @@ def section_live_js_ui() -> None:
               st.get("tile_square") is True, str(st))
         check("JS UI: name single line",
               st.get("name_nowrap") is True, str(st))
-        check("JS UI: flag twice bigger",
-              (st.get("flag_w") or 0) >= 50, str(st.get("flag_w")))
+        check("JS UI: flag 42px (-20%)",
+              st.get("flag_w") == 42, str(st.get("flag_w")))
+        check("JS UI: meta inset left/right 4px",
+              st.get("meta_pad") == "4px/4px", str(st.get("meta_pad")))
+        check("JS UI: roman 21px",
+              st.get("roman_fs") == 21, str(st.get("roman_fs")))
         check("JS UI: icon inside box",
               st.get("icon_in_box") is True, str(st))
 

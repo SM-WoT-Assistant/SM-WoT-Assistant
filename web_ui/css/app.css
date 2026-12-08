@@ -448,12 +448,12 @@ body.v_ai #palette, body.v_ai #bottom { display: none; }
 }
 .tile:hover { border-color: var(--acc); }
 .tile.prem .tname { color: #ffcc55; }
-.tile .tmeta { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; }
+.tile .tmeta { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 4px; }
 .tile .tflag {
-  display: inline-block; width: 52px; height: 34px;
+  display: inline-block; width: 42px; height: 27px;
   background-size: contain; background-repeat: no-repeat; background-position: center;
 }
-.tile .troman { font-weight: bold; color: var(--fg); font-size: 26px; line-height: 1; }
+.tile .troman { font-weight: bold; color: var(--fg); font-size: 21px; line-height: 1; }
 .tile .tcls { margin-left: auto; font-family: "XVMSymbol"; font-size: 36px; color: #aaaaaa; }
 .tile .ticonwrap { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; min-height: 0; width: 100%; overflow: hidden; }
 /* бокс танка 250x190: JS вписує alpha-bbox іконки (contain) — танк
