@@ -118,9 +118,9 @@ function renderSetupTiles(d) {
     if (it.icon) {
       const c = it.crop;
       if (c && (1 - c.l - c.r) > 0.02 && (1 - c.t - c.b) > 0.02) {
-        /* alpha-bbox: видимий танк вписується в бокс 250x190 (contain),
-           без обрізання самого танка; бокс = контент плитки 260 */
-        const Wc = 250, Hc = 190;
+        /* alpha-bbox: видимий танк вписується в бокс 246x186 (contain),
+           без обрізання самого танка; бокс = контент плитки 260 (padding 6) */
+        const Wc = 246, Hc = 186;
         const vw = 1 - c.l - c.r;
         const vh = 1 - c.t - c.b;
         const r = (vw * 380) / (vh * 304);      /* пропорції джерела 380x304 */

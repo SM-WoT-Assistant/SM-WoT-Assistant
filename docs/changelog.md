@@ -4,6 +4,18 @@
 
 ## 08.12.2026
 
+- **SETUP: фільтри в один рядок з роздільниками; рівень без болду;
+  рівномірні відступи плитки.**
+  `#setupFilters` тепер flex-row (групи tier/class/nation в одному ряду;
+  при вузькому вікні — перенос); між групами роздільник
+  `.frow + .frow { border-left + padding-left 10px }`. `.troman` без bold
+  (normal 21px). Плитка: padding 4→6 (верх/ліво/право рівні), `.tmeta`
+  без додаткового падінгу, `align-items: flex-start` + `line-height: 1`
+  у гліфа (усі елементи meta притиснуті до верху на однакових 6px);
+  танк-бокс 190→186 (бюджет висоти 245.5 ≤ 246), JS Wc 250→246.
+  Гейт 6: + «filters one row», «group separator», «roman not bold»,
+  «tile padding 6», «meta no extra padding», box 186 → **109 PASS / 0 FAIL**.
+
 - **SETUP-плитки: прапор/tier −20%, відступи meta як зверху.**
   Прапор 52×34 → 42×27, roman 26px → 21px (гліф класу 36px без змін);
   `.tmeta { padding: 0 4px }` — лівий/правий відступ прапора й гліфа

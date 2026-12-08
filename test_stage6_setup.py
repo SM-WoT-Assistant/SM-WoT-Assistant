@@ -487,8 +487,16 @@ window.__e2e_6 = { done: false, steps: {} };
     E.meta_pad = meta
       ? getComputedStyle(meta).paddingLeft + "/" + getComputedStyle(meta).paddingRight
       : "";
+    E.tile_pad = t1 ? getComputedStyle(t1).paddingLeft : "";
     var rm = t1 ? t1.querySelector(".troman") : null;
     E.roman_fs = rm ? Math.round(parseFloat(getComputedStyle(rm).fontSize)) : 0;
+    E.roman_weight = rm ? getComputedStyle(rm).fontWeight : "";
+    var frows = document.querySelectorAll("#setupFilters .frow");
+    E.filters_row = frows.length === 3
+      && frows[0].offsetTop === frows[1].offsetTop
+      && frows[1].offsetTop === frows[2].offsetTop;
+    E.filter_sep = frows.length >= 2
+      && getComputedStyle(frows[1]).borderLeftWidth === "1px";
     var ic = t1 ? t1.querySelector(".ticon") : null;
     E.icon_in_box = !!ic && !!tb && tb.contains(ic);
 
@@ -658,7 +666,7 @@ def section_live_js_ui() -> None:
               st.get("tiles_gone_on_empty") is True, str(st))
         check("JS UI: tiles back after clear",
               st.get("tiles_back") is True, str(st))
-        check("JS UI: icon box 190px", st.get("box_h") == 190,
+        check("JS UI: icon box 186px", st.get("box_h") == 186,
               str(st.get("box_h")))
         check("JS UI: tile stays square",
               st.get("tile_square") is True, str(st))
@@ -666,10 +674,18 @@ def section_live_js_ui() -> None:
               st.get("name_nowrap") is True, str(st))
         check("JS UI: flag 42px (-20%)",
               st.get("flag_w") == 42, str(st.get("flag_w")))
-        check("JS UI: meta inset left/right 4px",
-              st.get("meta_pad") == "4px/4px", str(st.get("meta_pad")))
+        check("JS UI: tile padding 6px uniform",
+              st.get("tile_pad") == "6px", str(st.get("tile_pad")))
+        check("JS UI: meta no extra padding",
+              st.get("meta_pad") == "0px/0px", str(st.get("meta_pad")))
         check("JS UI: roman 21px",
               st.get("roman_fs") == 21, str(st.get("roman_fs")))
+        check("JS UI: roman not bold",
+              st.get("roman_weight") == "400", str(st.get("roman_weight")))
+        check("JS UI: filters in one row",
+              st.get("filters_row") is True, str(st))
+        check("JS UI: filter group separator",
+              st.get("filter_sep") is True, str(st))
         check("JS UI: icon inside box",
               st.get("icon_in_box") is True, str(st))
 
