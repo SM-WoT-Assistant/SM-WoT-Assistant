@@ -405,6 +405,51 @@ def run_a(verify: bool = False):
     loaded = {"v": False}
     win.events.loaded += lambda: loaded.__setitem__("v", True)
 
+    # Blank-on-restore guard (08.12.2026): Windows-бекенд pywebview НЕ шле
+    # events.restored (є лише в cocoa/gtk), а WebView2 після довгого
+    # згорнутого стану/сну втрачає поверхню рендеру → біле вікно (живий
+    # інцидент: 3.7 год згорнутим, PrintWindow 95% білого). Живий замір:
+    # reload НЕ лікує (композитор лишається білим), а resize-nudge на 1px і
+    # назад повертає рендер (white 0.953 → 0.002) без втрати стану сторінки.
+    # Тому на переході згорнуто→відновлено робимо SetWindowPos-nudge.
+    def _restore_watch():
+        hwnd = 0
+        for _ in range(50):
+            time.sleep(0.1)
+            hwnd = find_hwnd_by_title(TITLE)
+            if hwnd:
+                break
+        if not hwnd:
+            return
+        SWP_NOZORDER, SWP_NOACTIVATE = 0x0004, 0x0010
+        was_iconic = False
+        while True:
+            time.sleep(0.5)
+            try:
+                if not u32.IsWindow(hwnd):
+                    return
+                iconic = bool(u32.IsIconic(hwnd))
+            except Exception:  # noqa: BLE001
+                return
+            if was_iconic and not iconic:
+                try:
+                    time.sleep(0.4)          # дочекатись кінця restore-анімації
+                    r = wintypes.RECT()
+                    u32.GetWindowRect(hwnd, ctypes.byref(r))
+                    x, y = r.left, r.top
+                    w, hh = r.right - r.left, r.bottom - r.top
+                    u32.SetWindowPos(hwnd, 0, x, y, w + 1, hh,
+                                     SWP_NOZORDER | SWP_NOACTIVATE)
+                    time.sleep(0.15)
+                    u32.SetWindowPos(hwnd, 0, x, y, w, hh,
+                                     SWP_NOZORDER | SWP_NOACTIVATE)
+                except Exception:  # noqa: BLE001
+                    return
+            was_iconic = iconic
+
+    if not (verify or AUTO):
+        threading.Thread(target=_restore_watch, daemon=True).start()
+
     def probe():
         hwnd = 0
         for _ in range(60):                       # wait for the window to appear
