@@ -1,4 +1,4 @@
-﻿# -*- mode: python ; coding: utf-8 -*-
+# -*- mode: python ; coding: utf-8 -*-
 import os, sys, glob
 
 root = os.path.dirname(os.path.abspath(SPECPATH))
@@ -64,6 +64,16 @@ if os.path.exists(ei_dir):
                     src = os.path.join(root2, f)
                     rel = os.path.relpath(src, ei_dir)
                     datas.append((src, os.path.join("extracted_icons", os.path.dirname(rel))))
+
+wu_dir = _rp("web_ui")
+if os.path.exists(wu_dir):
+    for root2, dirs2, files2 in os.walk(wu_dir):
+        dirs2[:] = [d for d in dirs2 if d != "spike"]
+        for f in files2:
+            src = os.path.join(root2, f)
+            rel = os.path.relpath(src, wu_dir)
+            datas.append((src, os.path.join("web_ui", os.path.dirname(rel))))
+
 
 ed_pp = _rp(os.path.join("extracted_data", "common", "post_progression"))
 if os.path.exists(ed_pp):

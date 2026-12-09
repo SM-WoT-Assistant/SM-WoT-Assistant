@@ -596,12 +596,27 @@ Remove — core-методи `main._apply_group_sync/_apply_group_deleted`, сп
 5d 49/49, 5c 41/0/1 SKIP, 5b 53/53, 5a 68/68, 4b 112/112, 2 65/65,
 4a PASS, coords 14/14.
 
-### Етап 8 — Веб за замовчуванням
-tkinter-UI лишається під зворотнім флагом щонайменше один реліз.
-**Гейт 8:** повний цикл на реальних 43 схемах (див. розділ 5).
+### Етап 8 — Веб за замовчуванням (виконано 09.12.2026)
+Реалізовано (рішення користувача: одне видиме вікно, F10 вимкнено,
+WebView2-без Tk-фолбеку): дефолтний запуск = web-режим (`--tk` = legacy
+dev-флаг); `web_shell.py` + `build.py:build_web_shell()` → onefile
+`SM_WoT_Assistant_WebShell.exe` (pywebview, HWND-реєстрація через
+`/api/web/shell_hwnd`); `web_ui/**` додано у spec.datas + `copy_data_files`
+(walk, як icons); WebView2-гард `_webview2_available()` → MessageBox +
+вихід; ✕ → трей + Quit у налаштуваннях (`/api/app/quit`); бойове
+hide/show на shell-вікні; F10 off у web. Auto-update: Tk-модалка (як і
+було вирішено); Tk-сплеш у web-режимі не показується (одне вікно —
+сторінка сама показує стан). **Гейт 8 (`test_stage8.py`): 43 PASS / 0
+FAIL** — повний цикл на копії реальних 43 схем (усі 43 load через
+set_map+scheme_load, edit+save на диск, export/import, D3 sha, worktree
+відкат до `pre-web-ui-2026-11-13`, JS E2E SAVE-модалка).
+Регресії: 7 56/56, 6 109/109, 5d 49/49, 5c 41/0/1 SKIP, 5b 53/53,
+5a 68/68, 4b 112/112, 2 65/65, 4a PASS, coords 14/14.
 
 ### Етап 9 — Прибирання tkinter-UI → білд → Release Cleanup Protocol → docs/changelog
-Тільки після стабільного релізу під Етапом 8.
+Тільки після стабільного релізу під Етапом 8. Включно: білд
+(`build_web_shell` у повний пайплайн + installer NSIS → WebShell.exe),
+прибирання Tk-сплеша/legacy-`--tk`, повний релізний цикл.
 
 ---
 

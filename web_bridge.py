@@ -130,9 +130,26 @@ class _WebCanvasProxy:
         return getattr(object.__getattribute__(self, "_real"), name)
 
 
+_SHELL_HWND = 0
+
+
+def set_auto_shell(on=True):
+    """Прапорець: shell запущений самим застосунком (Етап 8) ->
+    закриття вікна = мінімізація в трей (а не restore Tk, як у dev)."""
+    b = _bridge
+    if b is not None:
+        b.auto_shell = bool(on)
+
+
 def _find_shell_hwnd():
-    """HWND web-shell вікна (pywebview spike A) — minimize/close з UI
-    (Етап 7). Заголовок містить 'spike A' (ем-даш не критичний: lower)."""
+    """HWND web-shell вікна. Пріоритет - зареєстрований shell'ом
+    (POST /api/web/shell_hwnd); fallback - пошук за заголовком (dev)."""
+    if _SHELL_HWND:
+        try:
+            if ctypes.windll.user32.IsWindow(_SHELL_HWND):
+                return _SHELL_HWND
+        except Exception:
+            pass
     u = ctypes.windll.user32
     found = []
     try:
@@ -162,6 +179,7 @@ class Bridge:
         self._ready = threading.Event()
         self._failed = None
         self._subs = set()
+        self.auto_shell = False
         # Етап 4b: серіалізація paint-операцій (Flask threaded → порядок
         # press→drag→release має бути детермінованим) + seq від JS.
         self._paint_lock = threading.Lock()
@@ -2085,6 +2103,43 @@ class Bridge:
                 return jsonify({"ok": False, "error": str(e)}), 503
             return jsonify({"ok": True, **box})
 
+        @flask_app.post("/api/web/shell_hwnd")
+        def api_web_shell_hwnd():
+            global _SHELL_HWND
+            d = request.get_json(silent=True) or {}
+            try:
+                hwnd = int(d.get("hwnd") or 0)
+            except Exception:
+                hwnd = 0
+            if hwnd > 0:
+                _SHELL_HWND = hwnd
+                if bridge.auto_shell:
+                    def on_ready():
+                        try:
+                            bridge.app._web_shell_ready()
+                        except Exception:
+                            pass
+                        return True
+
+                    try:
+                        bridge.run_on_main(on_ready)
+                    except Exception:
+                        pass
+            return jsonify({"ok": True})
+
+        @flask_app.post("/api/app/quit")
+        def api_app_quit():
+            def work():
+                # дати HTTP-відповіді дійти до сторінки перед зупинкою мосту
+                bridge.app.root.after(120, bridge.app.quit_app)
+                return True
+
+            try:
+                bridge.run_on_main(work)
+            except Exception as e:
+                return jsonify({"ok": False, "error": str(e)}), 503
+            return jsonify({"ok": True})
+
         @flask_app.post("/api/web/minimize")
         def api_web_minimize():
             hwnd = _find_shell_hwnd()
@@ -2397,6 +2452,21 @@ class Bridge:
         # 3A: web-shell (shells.py) закрився → повертаємо Tk-вікно.
         @flask_app.post("/api/web/closed")
         def api_web_closed():
+            if bridge.auto_shell:
+                # Етап 8: вікно закрите користувачем -> програма в трей
+                def to_tray():
+                    try:
+                        bridge.app._web_on_shell_closed()
+                    except Exception as e:
+                        print(f"[WEB] shell close -> tray failed: {e}")
+                    return True
+
+                try:
+                    bridge.run_on_main(to_tray)
+                except Exception as e:
+                    return jsonify({"error": str(e)}), 503
+                return jsonify({"ok": True})
+
             def work():
                 app = bridge.app
                 app._hidden_by_web = False

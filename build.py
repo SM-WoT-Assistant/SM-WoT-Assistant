@@ -385,6 +385,16 @@ def copy_data_files():
                 rel = os.path.relpath(src, os.path.join(BASE_DIR, "extracted_data"))
                 _cp(src, os.path.join("extracted_data", rel))
 
+    # web_ui/ (Етап 8: HTML/CSS/JS веб-інтерфейсу)
+    wu_dir = os.path.join(BASE_DIR, "web_ui")
+    if os.path.exists(wu_dir):
+        for root2, dirs2, files2 in os.walk(wu_dir):
+            dirs2[:] = [d for d in dirs2 if d != "spike"]
+            for f in files2:
+                src = os.path.join(root2, f)
+                rel = os.path.relpath(src, wu_dir)
+                _cp(src, os.path.join("web_ui", rel))
+
     print(f"[BUILD] Copied {total} data files")
     return total
 
@@ -462,6 +472,48 @@ def verify_launcher_bundle(launcher_exe):
 
     print(f"[BUILD] Launcher bundle verification PASSED (tcl86t.dll, tk86t.dll, _tkinter.pyd)")
     return True
+
+
+def build_web_shell():
+    """Build SM WoT Assistant WebShell (onefile, pywebview) into onedir.
+
+    Етап 8: окремий shell-процес показує веб-UI; main його запускає.
+    pythonnet/clr вантажаться з --collect-all webview + hidden imports."""
+    print("[BUILD] Building web shell (onefile)...")
+    shell_py = os.path.join(BASE_DIR, "web_shell.py")
+    if not os.path.exists(shell_py):
+        print("[BUILD] FATAL: web_shell.py not found")
+        sys.exit(1)
+
+    result = subprocess.run([
+        PYTHON_EXE, "-m", "PyInstaller",
+        "--onefile", "--windowed",
+        "--icon", os.path.join(BASE_DIR, "icon.ico"),
+        "--name", "SM WoT Assistant WebShell",
+        "--collect-all", "webview",
+        "--collect-all", "clr_loader",
+        "--hidden-import", "clr",
+        "--hidden-import", "webview.platforms.edgechromium",
+        "--hidden-import", "webview.platforms.winforms",
+        "--distpath", FIXED_ONEDIR,
+        "--workpath", os.path.join(BASE_DIR, "build", "web_shell"),
+        "--specpath", os.path.join(BASE_DIR, "build"),
+        "--clean",
+        shell_py,
+    ], cwd=BASE_DIR)
+
+    if result.returncode != 0:
+        print("[BUILD] Web shell build FAILED")
+        sys.exit(1)
+
+    shell_exe = os.path.join(FIXED_ONEDIR, "SM WoT Assistant WebShell.exe")
+    if not os.path.exists(shell_exe):
+        print("[BUILD] FATAL: WebShell EXE not found")
+        sys.exit(1)
+
+    size_mb = os.path.getsize(shell_exe) / (1024 * 1024)
+    print(f"[BUILD] WebShell: {size_mb:.1f} MB")
+    return shell_exe
 
 
 def build_tray_watcher():
@@ -1099,6 +1151,7 @@ def main():
     data_count = copy_data_files()
     build_launcher()
     build_tray_watcher()
+    build_web_shell()
 
     # Rename EXE to include version (clean, без Beta)
     exe_plain = os.path.join(FIXED_ONEDIR, "SM WoT Assistant.exe")

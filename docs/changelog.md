@@ -2,6 +2,44 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 09.12.2026
+
+- **Етап 8 web-UI: веб за замовчуванням, web_shell.exe, одне вікно.**
+  `main.py`: запуск без флагів = web-режим (одне видиме вікно; Tk-рушій
+  лишається прихованим); `--tk` = legacy-флаг (dev), `--web` більше не
+  потрібен (дефолт). Сплеш у web-режимі не показується — сторінка сама
+  показує стан, поки `/api/state` не готовий; важкі стартові перевірки
+  стартують одразу після bridge. F10 у web-режимі вимкнено (вікно —
+  звичайна Windows-програма: minimize → таскбар); ✕ → трей
+  (`TrayIcon`, `_hidden_by_web`), клік по трею → restore shell-вікна;
+  бойове hide/show (countdown/end) перемикається на shell-вікно
+  (`_battle_hide/show_web_window`, HWND реєструється через
+  `/api/web/shell_hwnd`). Вихід — кнопка Quit у налаштуваннях
+  (`POST /api/app/quit` → `quit_app`); при виході shell-процес
+  завершується (`_terminate_web_shell`). WebView2-рантайм перевіряється
+  на старті (`_webview2_available`) — без нього ctypes MessageBox +
+  вихід (без Tk-вікна). Новий `web_shell.py` — продакшн-оболонка
+  pywebview (нормальне вікно 1200×820, HWND-реєстрація, closed →
+  `/api/web/closed`); `build.py:build_web_shell()` — onefile
+  `SM_WoT_Assistant_WebShell.exe` (`--collect-all webview`,
+  smoke-після білда); `wot_assistant.spec` datas walk `web_ui/**` +
+  `copy_data_files()` mirror (web_ui більше не відсутній у бандлі).
+  `test_web_bridge.py`: статичний асерт quit_app оновлено під нову
+  сигнатуру. **Гейт 8 (`test_stage8.py`): 43 PASS / 0 FAIL / 0 SKIP** —
+  повний цикл на копії реальних 43 схем: set_map+scheme_load усіх 43
+  (elements >= файл), marker-редагування + scheme_save (персист на
+  диск, лічильник +1), export_all → import preview → cancel, D3
+  (реальні sha незмінні), git worktree-відкат до тега
+  `pre-web-ui-2026-11-13` (import smoke), JS E2E (схема зі списку →
+  завантаження → SAVE-модалка → нова схема на сервері).
+  Регресії: 7 56/56, 6 109/109, 5d 49/49, 5c 41/0/1 SKIP, 5b 53/53,
+  5a 68/68, 4b 112/112, 2 65/65, 4a PASS, coords 14/14.
+  Живий тест: дефолтний запуск → shell 1200×820 з рендером SETUP,
+  ✕ → трей (bridge живий), Quit → всі процеси чисто; два екземпляри
+  підозрювались як конфлікт — виявилось, що `.venv-1` python на цій
+  машині лаунчер (портить дочірній system-python; це норма для всіх
+  гейтів, не подвійний запуск).
+
 ## 08.12.2026
 
 - **Етап 7 веб-UI: налаштування / identity / F1-довідка / group sync / кнопки topbar.**

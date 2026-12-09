@@ -95,6 +95,50 @@ def _win_dbg(msg):
         pass
 
 
+def _webview2_available():
+    """WebView2 Runtime встановлено? (реєстр EdgeUpdate або файли рантайму).
+    Потрібно для pywebview edgechromium; інакше сторінка не рендериться."""
+    try:
+        import winreg
+        guid = r"{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+        for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            for sub in (r"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\\" + guid,
+                        r"SOFTWARE\Microsoft\EdgeUpdate\Clients\\" + guid):
+                try:
+                    with winreg.OpenKey(root, sub) as k:
+                        winreg.QueryValueEx(k, "pv")
+                        return True
+                except OSError:
+                    continue
+    except Exception:
+        pass
+    try:
+        import glob
+        for base in (os.environ.get("ProgramFiles(x86)", ""),
+                     os.environ.get("ProgramFiles", "")):
+            if base and glob.glob(os.path.join(
+                    base, "Microsoft", "EdgeWebView", "Application", "*",
+                    "msedgewebview2.exe")):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _webview2_required_messagebox():
+    """Одне вікно програми - без WebView2 його не показати: пояснюємо."""
+    try:
+        ctypes.windll.user32.MessageBoxW(
+            None,
+            ("SM WoT Assistant requires the Microsoft Edge WebView2 Runtime.\n\n"
+             "Install it from:\n"
+             "https://developer.microsoft.com/microsoft-edge/webview2/"),
+            "SM WoT Assistant",
+            0x10)  # MB_ICONERROR
+    except Exception:
+        pass
+
+
 def _write_dbg(msg):
     """[WRITE] selected_scheme.json write facts -> file (03.10.2026: battles
     got scheme=None while the combobox visibly showed a scheme)."""
@@ -110,8 +154,9 @@ def _write_dbg(msg):
         pass
 
 class WotAssistantHQ:
-    def __init__(self, root, splash_geometry=None):
+    def __init__(self, root, splash_geometry=None, web_mode=False):
         self.root = root
+        self._web_mode = bool(web_mode)  # Етап 8: web-UI за замовчуванням
         try:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("smwotassistant.app.1")
         except Exception:
@@ -309,6 +354,10 @@ class WotAssistantHQ:
         # не запущена (16.10.2026) — тихий Firebase-репорт + видалення.
         self._process_mod_error_flag()
 
+        if self._web_mode:
+            # Етап 8: одне вікно - без Tk-сплеша; стартові перевірки запускає
+            # __main__ ПІСЛЯ старту bridge і shell (__init__ лише готує дані)
+            return
         if self._start_to_tray:
             self._start_startup_checks()
         elif bool(self.settings.get("disable_startup_splash", False)):
@@ -936,6 +985,18 @@ class WotAssistantHQ:
         """The app must not appear over the battle at all - the schemes in
         battle are drawn by the mod on the minimap (v2.0: always on).
         Skipped when the window is already in the tray (F10)."""
+        if self._web_mode:
+            if self._hidden_by_f10 or self._hidden_by_battle:
+                return
+            hwnd = web_bridge._find_shell_hwnd()
+            if hwnd:
+                try:
+                    ctypes.windll.user32.ShowWindow(hwnd, 0)  # SW_HIDE
+                except Exception:
+                    pass
+            self._hidden_by_battle = True
+            _win_dbg('hide OK (web) src=%s' % source)
+            return
         if self._hidden_by_f10 or self._hidden_by_battle:
             _win_dbg('hide skipped (f10=%s already=%s)'
                      % (self._hidden_by_f10, self._hidden_by_battle))
@@ -950,6 +1011,21 @@ class WotAssistantHQ:
             _win_dbg('hide FAILED src=%s: %r' % (source, _e))
 
     def _battle_show_window(self, source='?'):
+        if self._web_mode:
+            if not self._hidden_by_battle:
+                return
+            self._hidden_by_battle = False
+            if self._hidden_by_f10:
+                return
+            hwnd = web_bridge._find_shell_hwnd()
+            if hwnd:
+                try:
+                    u = ctypes.windll.user32
+                    u.ShowWindow(hwnd, 5)      # SW_SHOW
+                    u.SetForegroundWindow(hwnd)
+                except Exception:
+                    pass
+            return
         if not self._hidden_by_battle:
             _win_dbg('show skipped src=%s (not hidden)' % source)
             return
@@ -1083,8 +1159,100 @@ class WotAssistantHQ:
             _win_dbg('show_view: _po_win BLOCKED (battle=%s)' % self._hidden_by_battle)
 
     def _on_tray_click(self):
-        """Колбек при кліку на іконку в треї"""
+        """Клік по іконці в треї"""
+        if self._web_mode:
+            self._web_restore_from_tray()
+            return
         self._restore_from_tray()
+
+    # ---------------- Етап 8: web-режим (одне вікно, shell) ----------------
+    def _launch_web_shell(self):
+        """Старт окремого shell-процесу (pywebview). Frozen - поруч з EXE."""
+        try:
+            if getattr(sys, "frozen", False):
+                exe = os.path.join(os.path.dirname(sys.executable),
+                                   "SM WoT Assistant WebShell.exe")
+                if not os.path.isfile(exe):
+                    print(f"[WEB] WebShell EXE not found: {exe}")
+                    return False
+                cmd = [exe]
+            else:
+                shell_py = os.path.join(config.BASE_DIR, "web_shell.py")
+                if not os.path.isfile(shell_py):
+                    print(f"[WEB] web_shell.py not found: {shell_py}")
+                    return False
+                cmd = [sys.executable, shell_py]
+            self._shell_proc = subprocess.Popen(cmd, cwd=config.BASE_DIR)
+            web_bridge.set_auto_shell(True)
+            print("[WEB] shell launched")
+            return True
+        except Exception as e:
+            print(f"[WEB] shell launch failed: {e}")
+            return False
+
+    def _terminate_web_shell(self):
+        proc = getattr(self, "_shell_proc", None)
+        self._shell_proc = None
+        if proc is None:
+            return
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+        except Exception:
+            pass
+
+    def _web_minimize_to_tray(self):
+        """✕ вікна або трей: приховати shell, лишитися в треї."""
+        self._hidden_by_f10 = True
+        self._stop_group_sync()
+        self.save_settings()
+        hwnd = web_bridge._find_shell_hwnd()
+        if hwnd:
+            self._tray_hide_retries = 0
+            try:
+                ctypes.windll.user32.ShowWindow(hwnd, 0)  # SW_HIDE
+            except Exception:
+                pass
+        elif getattr(self, "_tray_hide_retries", 0) < 20:
+            # shell ще не зареєстрував HWND (старт) - повторюємо
+            self._tray_hide_retries = getattr(self, "_tray_hide_retries", 0) + 1
+            self.root.after(500, self._web_minimize_to_tray)
+        if not self._tray_icon:
+            self._tray_icon = tray_icon.TrayIcon(
+                self.root, on_click=self._on_tray_click)
+
+    def _web_restore_from_tray(self):
+        if self._tray_icon:
+            self._tray_icon.remove()
+            self._tray_icon = None
+        self._hidden_by_f10 = False
+        hwnd = web_bridge._find_shell_hwnd()
+        if hwnd:
+            try:
+                u = ctypes.windll.user32
+                u.ShowWindow(hwnd, 9)      # SW_RESTORE
+                u.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+        if (self.active_view == "maps"
+                and self.active_group_id != firebase_groups.PUBLIC_GROUP_ID):
+            self._start_group_sync()
+
+    def _web_shell_ready(self):
+        """Shell зареєстрував HWND: якщо старт у треї - приховати."""
+        if self._hidden_by_f10:
+            hwnd = web_bridge._find_shell_hwnd()
+            if hwnd:
+                try:
+                    ctypes.windll.user32.ShowWindow(hwnd, 0)
+                except Exception:
+                    pass
+
+    def _web_on_shell_closed(self):
+        """Користувач закрив shell-вікно (авто-запущений): у трей."""
+        if getattr(self, "_quitting", False):
+            return
+        self._web_minimize_to_tray()
 
     def _ensure_edit_focus(self):
         if not self.edit_focus_lock or self.mode != "edit" or self.root.state() == "withdrawn":
@@ -2403,6 +2571,9 @@ class WotAssistantHQ:
             return
 
     def quit_app(self):
+        self._quitting = True
+        if self._web_mode:
+            self._terminate_web_shell()
         web_bridge.stop()
         # Web-mode deferred save: записати відкладені save ДО destroy().
         # Після stop() — сервер уже не приймає запити, дані в пам'яті ще цілі.
@@ -2800,7 +2971,8 @@ class WotAssistantHQ:
 
     def bind_events(self):
         keyboard.add_hotkey('F1', lambda: self.safe_execute(self.help_manager.toggle_overlay))
-        keyboard.add_hotkey('F10', lambda: self.safe_execute(self.toggle_visibility))  # F10: Показати/Приховати вікно
+        if not self._web_mode:
+            keyboard.add_hotkey('F10', lambda: self.safe_execute(self.toggle_visibility))  # F10: Показати/Приховати вікно
         keyboard.add_hotkey('ctrl+z', lambda: self.safe_execute(self.painter.ctrl_z_undo), suppress=True)
         keyboard.add_hotkey('ctrl+a', lambda: self.safe_execute(self._toggle_select_all), suppress=True)
         self.root.bind_all("<Control-Up>", lambda e: self._handle_ctrl_up())
@@ -3426,12 +3598,25 @@ if __name__ == "__main__":
             break
     root = tk.Tk()
     root.title(f"SM WoT Assistant v{config.load_version()}")
-    app = WotAssistantHQ(root, splash_geometry=splash_geometry)
+    # Етап 8: web-UI за замовчуванням (одне вікно); --tk - legacy Tk UI,
+    # --web - dev-режим (bridge без авто-запуску shell).
+    _web_default = ("--tk" not in sys.argv) and ("--web" not in sys.argv)
+    app = WotAssistantHQ(root, splash_geometry=splash_geometry,
+                         web_mode=_web_default)
     root.protocol("WM_DELETE_WINDOW", app._on_close_request)
+    _web_port = next((a.split("=", 1)[1] for a in sys.argv[1:]
+                      if a.startswith("--web-port=")), None)
     if "--web" in sys.argv:
         # Етап 2 міграції (docs/web-ui-migration.md): міст поверх того ж
         # WotAssistantHQ, tkinter лишається активним; порт --web-port=N
-        _web_port = next((a.split("=", 1)[1] for a in sys.argv[1:]
-                          if a.startswith("--web-port=")), None)
         web_bridge.start(app, port=_web_port)
+    elif _web_default:
+        if not _webview2_available():
+            _webview2_required_messagebox()
+            sys.exit(0)
+        web_bridge.start(app, port=_web_port)
+        app._launch_web_shell()
+        if app._start_to_tray:
+            app.root.after(6000, app._web_minimize_to_tray)
+        app._start_startup_checks()
     root.mainloop()

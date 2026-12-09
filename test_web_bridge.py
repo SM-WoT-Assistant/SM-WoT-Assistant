@@ -248,7 +248,10 @@ def section_static():
     checks = [
         ("main: import web_bridge", "import web_bridge" in src["main.py"]),
         ("main: stop() first in quit_app",
-         "def quit_app(self):\n        web_bridge.stop()" in src["main.py"]),
+         "def quit_app(self):\n        self._quitting = True\n"
+         "        if self._web_mode:\n"
+         "            self._terminate_web_shell()\n"
+         "        web_bridge.stop()" in src["main.py"]),
         ("main: --web start hook", "web_bridge.start(app, port=_web_port)" in src["main.py"]),
         ("main: emit battle_countdown", 'web_bridge.emit("battle_countdown"' in src["main.py"]),
         ("main: emit battle_start", 'web_bridge.emit("battle_start"' in src["main.py"]),

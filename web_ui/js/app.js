@@ -314,6 +314,31 @@ async function s7OpenSettings() {
         links.appendChild(a);
       });
       body.appendChild(links);
+      const qr = document.createElement("div");
+      qr.className = "s7path";
+      const qb = document.createElement("button");
+      qb.className = "alt";
+      qb.textContent = "Quit application";
+      qb.addEventListener("click", () => {
+        openModal({
+          title: "Quit",
+          bodyFn: (bb) => {
+            const d = document.createElement("div");
+            d.textContent = "Quit SM WoT Assistant?";
+            bb.appendChild(d);
+          },
+          buttons: [
+            { label: "Quit", cls: "", value: true },
+            { label: "Cancel", cls: "alt", value: null },
+          ],
+          onButton: async (v) => {
+            if (v) await s7post("/api/app/quit", {});
+            return true;
+          },
+        });
+      });
+      qr.appendChild(qb);
+      body.appendChild(qr);
       const ver = document.createElement("div");
       ver.className = "dim s7ver";
       ver.textContent = "v" + (d.version || "");
