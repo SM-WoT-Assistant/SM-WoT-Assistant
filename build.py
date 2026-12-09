@@ -798,6 +798,7 @@ def verify_release_artifacts(version, is_beta=False):
         "Main EXE": os.path.join(onedir, f"SM WoT Assistant v{version}.exe"),
         "Launcher": os.path.join(onedir, "SM WoT Assistant Launcher.exe"),
         "Tray Watcher": os.path.join(onedir, "SM WoT Assistant Tray Watcher.exe"),
+        "WebShell": os.path.join(onedir, "SM WoT Assistant WebShell.exe"),
     }
     for label, path in expected.items():
         if not os.path.exists(path):

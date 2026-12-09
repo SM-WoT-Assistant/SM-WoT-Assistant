@@ -30,6 +30,9 @@ Section "Install"
     ; Вбити запущений трей-вочер, бо Windows блокує перезапис .exe
     ; nsExec::ExecToStack — прихований запуск консольної програми (ExecWait показує блимання термінала)
     nsExec::ExecToStack 'taskkill /f /im "SM WoT Assistant Tray Watcher.exe"'
+    ; Вбити головну програму та web-shell (імена версіонуються / пробіли) — File /r не перезапише locked .exe;
+    ; *Admin* виключено: адмінка — окремий додаток, його не чіпаємо
+    nsExec::ExecToStack 'powershell -NoProfile -Command "Get-Process | Where-Object { $_.ProcessName -like $\'SM WoT Assistant*$\' -and $_.ProcessName -notlike $\'*Admin*$\' } | Stop-Process -Force -ErrorAction SilentlyContinue"'
     File /r "dist\SM WoT Assistant\*.*"
     WriteRegStr HKCU "Software\SM WoT Assistant" "installed" "1"
 
