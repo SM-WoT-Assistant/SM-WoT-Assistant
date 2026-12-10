@@ -1197,9 +1197,16 @@ class WotAssistantHQ:
             return
         try:
             if proc.poll() is None:
-                proc.terminate()
+                # frozen onefile: parent-bootloader + дитина-процес з вікном.
+                # proc.terminate() вбиває лише parent, вікно shell'а лишається
+                # до watchdog (~30-50с) — вбиваємо все дерево taskkill /T /F.
+                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                               capture_output=True, timeout=10)
         except Exception:
-            pass
+            try:
+                proc.terminate()
+            except Exception:
+                pass
 
     def _web_minimize_to_tray(self):
         """✕ вікна або трей: приховати shell, лишитися в треї."""
