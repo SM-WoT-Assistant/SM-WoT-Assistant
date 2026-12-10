@@ -2,6 +2,30 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 10.12.2026
+
+- **Етап 9 — реліз web-редактора v2.1.1 Beta (web-режим за замовчуванням у релізі).**
+  Передбілд: повний ланцюг гейтів на `8d07d22` — Stage 8 43/0, 7 56/0, 6 109/0,
+  5d 49/0, 5c 41/0/1SKIP, 5b 53/0, 5a 68/0, 4b 112/0 (перший прогін — відомий
+  транзієнт м'ютекса, перезапуск чистий), Gate 2 65/65 (D3), 4a ALL PASS,
+  coords 14/14; NUL-скан критичних JSON CLEAN (#2261).
+  Правки артефактів (`81acd07`): `build.py:verify_release_artifacts` → WebShell
+  у expected (битий shell більше не пройшов би аудит); `installer.nsi` → прихований
+  taskkill дерева «SM WoT Assistant*» (крім `*Admin*`) перед `File /r` — запущена
+  програма не блокує перезапис onedir.
+  **v2.1.0 відкликано**: смоук frozen-збірки виявив, що Quit лишав вікно WebShell
+  на ~30-50с — `proc.terminate()` вбивав лише onefile-parent, дитина-процес з
+  вікном жила до watchdog (~30с). Фікс (`bcae4e7`): `_terminate_web_shell` →
+  `taskkill /PID <pid> /T /F` (дерево процесів). Реліз v2.1.0 видалено з GitHub
+  (тег лишився), RTDB `versions/2_1_0` → null, dist-артефакти v2.1.0 видалено.
+  **v2.1.1 Beta**: білд + 5-фазний аудит PASSED (GitHub release, RTDB publish
+  HTTP 200, latest pointer, News); frozen-смоук: bridge 200, 43 схеми з AppData,
+  рендер ✓, Quit → main + shell (parent+child) + webview вбиті за 2.2с.
+  `firebase deploy --only hosting` (#2242). Release Cleanup (#1497): GitHub → 5
+  (видалено ≤1.0.80), dist → 5 (+Admin), RTDB `versions/` → 5 + latest
+  (latest → 2.1.1 Beta). Docs: release.md (WebShell/web_ui у складі бандлу),
+  ARCHITECTURE (build_web_shell у build entry).
+
 ## 09.12.2026
 
 - **Етап 8 web-UI: веб за замовчуванням, web_shell.exe, одне вікно.**
