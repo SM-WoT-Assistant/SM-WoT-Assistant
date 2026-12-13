@@ -626,6 +626,45 @@ def _wait_chrome_dead(pattern, timeout=10, interval=0.2):
     # rmtree/copytree which has its own ignore_errors — graceful degradation.
 
 
+def _fix_crashed_profile_prefs(profile_dir):
+    """Normalize a freshly copied profile so Chrome never shows the
+    'Restore pages?' modal (#1650): the copy inherits exit_type=Crashed from
+    the (running or crashed) source profile, and that bubble ignores
+    --window-position (-32000,-32000), pops up centered on the screen, and
+    closing it kills the selenium session (RECONNECT loop). Rewrite
+    Preferences to Normal and drop stale session files - the COPY only,
+    never the source profile. Idempotent (admin_app calls its own copy too).
+    """
+    try:
+        prof = os.path.join(profile_dir, CHROME_PROFILE_DIR)
+        prefs = os.path.join(prof, "Preferences")
+        if os.path.isfile(prefs):
+            with open(prefs, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            # exit_type lives NESTED under the "profile" key (the profile.exit_type
+            # pref) - the previous top-level data.get("exit_type") never matched,
+            # so this belt was a silent no-op (root cause of the 11.12.2026
+            # 'Restore pages?' bubble in the visible test window).
+            prof_entry = data.get("profile")
+            cur = prof_entry.get("exit_type") if isinstance(prof_entry, dict) else None
+            if cur == "Crashed":
+                prof_entry["exit_type"] = "Normal"
+                with open(prefs, "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+                print("[CHROME] prefs exit_type Crashed -> Normal", flush=True)
+            else:
+                print(f"[CHROME] prefs exit_type={cur!r} (no rewrite needed)", flush=True)
+        for sess in ("Last Session", "Current Session", "Last Tabs", "Last Version"):
+            p = os.path.join(prof, sess)
+            try:
+                if os.path.isfile(p):
+                    os.remove(p)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
 def _copy_chrome_profile(src, dst):
     """Best-effort copy of the real Chrome profile for an isolated instance.
 
@@ -658,6 +697,9 @@ def _copy_chrome_profile(src, dst):
     for needed in ("Default", "Local State"):
         if not os.path.exists(os.path.join(dst, needed)):
             raise RuntimeError(f"Chrome profile copy incomplete: missing {needed} in {dst}")
+    # Every copy path (initial, retry, RECONNECT) normalizes here once: the
+    # source Preferences carries exit_type=Crashed while the real Chrome runs.
+    _fix_crashed_profile_prefs(dst)
     if skipped:
         print(f"[CHROME] {len(skipped)} locked files skipped during profile copy")
     return dst
@@ -693,6 +735,13 @@ def _create_driver(visible=False):
     opts.add_argument("--disable-blink-features=AutomationControlled")
     opts.add_argument("--no-first-run")
     opts.add_argument("--no-default-browser-check")
+    # Belt: even if a copy ever starts with exit_type=Crashed, never show the
+    # 'Restore pages?' modal - it ignores --window-position and pops centered
+    # on the user's screen (#1650). hide-crash-restore-bubble is the REAL
+    # Chromium switch (chrome_switches.h kHideCrashRestoreBubble); the
+    # previously used --disable-session-crashed-bubble does not exist in
+    # Chromium and was silently ignored (root cause of the 11.12.2026 bubble).
+    opts.add_argument("--hide-crash-restore-bubble")
     if visible:
         opts.add_argument("--start-maximized")
     else:
@@ -848,6 +897,7 @@ def _submit_to_ai(driver, prompt, timeout=SELENIUM_TIMEOUT):
     # Wait and poll for response
     start = time.time()
     response_text = ""
+    last_body = ""
     while time.time() - start < timeout:
         time.sleep(2)
         # Try response container selectors
@@ -861,16 +911,76 @@ def _submit_to_ai(driver, prompt, timeout=SELENIUM_TIMEOUT):
             if len(response_text) > 100:
                 print(f"[AI] Response received ({len(response_text)} chars, {time.time()-start:.0f}s)")
                 return response_text
-        # Fallback: body text
-        if time.time() - start > 30:
+        # Body polling — the only reliable channel (container selectors died
+        # with an AI Mode UI refresh). The old code returned the body at a
+        # FIXED 30s, so any answer slower than 30s was cut off mid-generation
+        # (13.12.2026: 35/37 ai_parse_fail while SELENIUM_TIMEOUT=60).
+        # Now: a recognized refusal returns immediately (fail fast), otherwise
+        # the page gets the FULL timeout window and the final body state is
+        # returned — parse_build then decides, instead of us racing it.
+        try:
             body_text = driver.find_element(By.TAG_NAME, "body").text
-            if len(body_text) > 200:
-                print(f"[AI] Body fallback ({len(body_text)} chars)")
+        except Exception:
+            body_text = ""
+        if body_text:
+            last_body = body_text
+            if len(body_text) > 200 and _is_ai_refusal(body_text):
+                print(f"[AI] Refusal detected ({len(body_text)} chars, {time.time()-start:.0f}s)")
                 return body_text
         print(f"[AI] Waiting... ({time.time()-start:.0f}s)")
 
+    if len(last_body) > 200:
+        print(f"[AI] Timeout ({timeout}s) — returning last body ({len(last_body)} chars)")
+        return last_body
     print(f"[AI] Timeout ({timeout}s) — no response")
     return None
+
+
+# Refusal phrases served by Google AI Mode when it declines a prompt
+# (en + uk — the isolated profile follows the OS/UI language). Detected on
+# the body text so a refusal fails fast instead of burning the full timeout
+# and then dying in parse_build as ai_parse_fail.
+_AI_REFUSAL_MARKERS = (
+    "no answer for this query",
+    "no responses available",
+    "couldn't generate a response",
+    "схоже, за цим пошуковим запитом немає відповіді",
+    "немає відповіді на цей запит",
+    "не вдалося згенерувати відповідь",
+)
+
+
+def _is_ai_refusal(text):
+    """True when the page body is a Google AI Mode refusal, not an answer."""
+    low = text.lower()
+    return any(m in low for m in _AI_REFUSAL_MARKERS)
+
+
+def _dump_ai_failure(tag, response):
+    """Save the raw AI response for a failed parse (diagnosis evidence:
+    refusal vs race vs format change). Temp-only, bounded to the newest20
+    files, never raises — a dump problem must not break generation."""
+    try:
+        import tempfile
+        dump_dir = os.path.join(tempfile.gettempdir(), "sm_wot_ai_fail_dumps")
+        os.makedirs(dump_dir, exist_ok=True)
+        ts = time.strftime("%Y%m%d_%H%M%S")
+        safe_tag = re.sub(r"[^A-Za-z0-9_.-]", "_", tag)
+        path = os.path.join(dump_dir, f"ai_fail_{safe_tag}_{ts}.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(response if isinstance(response, str) else repr(response))
+        old = sorted(
+            (os.path.join(dump_dir, n) for n in os.listdir(dump_dir)
+             if n.startswith("ai_fail_")),
+            key=os.path.getmtime)
+        for stale in old[:-20]:
+            try:
+                os.remove(stale)
+            except OSError:
+                pass
+        print(f"[AI] Response dumped: {path}")
+    except Exception:
+        pass
 
 # ── Response parsing ────────────────────────────────
 def _parse_popular_response(text, tank_db):
@@ -991,7 +1101,41 @@ def _update_pending_status(path, status, message="", progress=None):
     data = {"status": status, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "message": message}
     if progress:
         data["progress"] = progress
+    # Preserve queue: this write used to be a blind replace, so ANY progress
+    # update wiped the queue field — a concurrent reader then saw
+    # status=generating with queue absent, which it interpreted as force-mode
+    # and regenerated ALL tanks (two-listener incident 11.12.2026: 36 force
+    # cycles). Merge the existing queue back in instead of dropping it.
+    try:
+        existing = _get_json(_rtdb_url(f"pending_updates/{path}"), timeout=10)
+        if isinstance(existing, dict) and "queue" in existing:
+            data["queue"] = existing["queue"]
+    except Exception:
+        pass
     _put_json(_rtdb_url(f"pending_updates/{path}"), data)
+
+
+def _queue_union(extra_tags):
+    """Merge extra tags into pending_updates/builds.queue without destroying a
+    waiting queue (queue-wipe class): the daily sweep, scripts.pkg scan, WG API
+    trigger and integrity cleanup used to REPLACE the whole node, so a queued
+    retry was silently lost — the #1452 retry of 37 tags vanished on 12.12.2026
+    when the startup sweep overwrote it. A finished queue (done/error) is history
+    and is replaced fresh so old tags never retrigger."""
+    try:
+        cur = _get_json(_rtdb_url("pending_updates/builds"), timeout=10) or {}
+    except Exception:
+        cur = {}
+    existing = []
+    if isinstance(cur, dict) and cur.get("status") in ("generating", "queued"):
+        existing = [t for t in (cur.get("queue") or []) if isinstance(t, str)]
+    seen = set(existing)
+    merged = list(existing)
+    for t in extra_tags:
+        if t and t not in seen:
+            merged.append(t)
+            seen.add(t)
+    return merged
 
 
 def _publish_tank_data(base_dir, user_data_dir=None):
@@ -1197,6 +1341,9 @@ def validate_build_integrity(tag, build_data):
     if tier >= 6:
         if not build_data.get("equipment_2"):
             issues.append("equipment_2")
+    # Field mods exist only for tiers 6-10 (prompt skips them for tier >= 11,
+    # so requiring them there made every tier-11 regeneration fail #1452)
+    if 6 <= tier <= 10:
         if not build_data.get("field_mods"):
             issues.append("field_mods")
     if not build_data.get("ammo"):
@@ -1218,6 +1365,13 @@ def validate_build_integrity(tag, build_data):
         from stats_data import CREW_SKILL_MAP
         valid_icons.update(v.lower() for v in _EN_CREW_TO_ICON.values())
         valid_icons.update(v.lower() for v in CREW_SKILL_MAP.values())
+        # ...and the MAP KEYS normalized the same way as sk_lower: the client
+        # resolves bare AI-internal names ("sixthsense", "brothersinarms",
+        # "concealment") via EN_CREW_TO_ICON.get (stats_ai.resolve_crew_perk_icon_name),
+        # so rejecting them here false-positived ~469/1028 builds (typos like
+        # "sixthssense" and garbage like "perk1" are NOT keys and stay rejected)
+        valid_icons.update(k.lower().replace(' ', '').replace('-', '')
+                           for k in _EN_CREW_TO_ICON)
         for item in crew:
             if not isinstance(item, (list, tuple)) or len(item) < 2:
                 issues.append("crew_bad_format")
@@ -1227,6 +1381,24 @@ def validate_build_integrity(tag, build_data):
                 sk_lower = sk.lower().replace(' ', '').replace('-', '')
                 if sk_lower not in valid_icons:
                     issues.append(f"crew_bad_perk:{sk}")
+    # consumables: value must resolve to an existing artefact icon - the same
+    # class as crew_bad_perk (#1897): template placeholders like "[item1]" and
+    # unknown ids used to pass the non-empty check and ship broken builds
+    # (#1452). Resolution mirrors stats_ai.resolve_consumable_icon_name.
+    try:
+        from stats_data import _AI_CONS_TO_ICON
+        _art = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "extracted_icons", "loadout", "artefacts")
+        _have = {fn.lower() for fn in os.listdir(_art)} if os.path.isdir(_art) else set()
+        if _have:
+            for _f in ("consumables_1", "consumables_2"):
+                for _v in (build_data.get(_f) or []):
+                    _nl = str(_v).lower().strip().replace(" ", "").replace("-", "")
+                    _res = _AI_CONS_TO_ICON.get(_nl, _v)
+                    if f"{_res}.png".lower() not in _have:
+                        issues.append(f"bad_consumable:{_v}")
+    except Exception as _e:
+        issues.append(f"consumable_check_error:{_e}")
     return len(issues) == 0, issues
 
 def scan_incomplete_builds():
@@ -1283,7 +1455,7 @@ def scan_and_queue_bad_builds(wot_path=""):
     if queue_tags:
         _put_json(_rtdb_url("pending_updates/builds"), {
             "status": "generating",
-            "queue": queue_tags,
+            "queue": _queue_union(queue_tags),
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "message": f"Integrity cleanup: {len(queue_tags)} invalid builds",
         })
@@ -1304,7 +1476,7 @@ def _run_daily_sweep(wot_path=""):
         return []
     _put_json(_rtdb_url("pending_updates/builds"), {
         "status": "generating",
-        "queue": queue,
+        "queue": _queue_union(queue),
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "message": f"Daily fill sweep: {len(queue)} incomplete builds",
     })
@@ -1801,6 +1973,7 @@ def generate_builds(driver, tank_db, prompts, single_tag=None, force=False, queu
                 build_data['equipment_1'] = sort_equipment_for_slots(build_data['equipment_1'], slot_types)
                 build_data['equipment_2'] = sort_equipment_for_slots(build_data['equipment_2'], slot_types)
         if not build_data or not _is_build_complete(build_data):
+            _dump_ai_failure(tag, response)
             reasons[tag] = "ai_parse_fail: no build or incomplete parse from AI response"
             print(f"    [FAIL] {reasons[tag]}")
             fail_count += 1
@@ -1877,8 +2050,111 @@ def generate_builds(driver, tank_db, prompts, single_tag=None, force=False, queu
     return (len(done_tags) > 0, done_tags, reasons)
 
 # ─── Listen mode ────────────────────────────────────
+def _pid_alive(pid):
+    """Quick ctypes check whether a PID exists (twin of admin_app._pid_alive —
+    duplicated on purpose: admin_app imports this module, so we cannot import
+    it back without a circular import)."""
+    if not pid:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = kernel32.OpenProcess(0x1000, False, int(pid))
+        if not h:
+            return False
+        kernel32.CloseHandle(h)
+        return True
+    except Exception:
+        return False
+
+
+def _pid_image(pid):
+    """Full exe path for a PID via QueryFullProcessImageNameW (None if
+    inaccessible). Used by the lock check to reject PIDs recycled by unrelated
+    processes — on 13.12.2026 the stale lock pid was reused by jusched.exe and
+    a legitimate listener start was refused while no generator ran at all."""
+    if not pid:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD)]
+        kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        h = kernel32.OpenProcess(0x1000, False, int(pid))  # QUERY_LIMITED_INFORMATION
+        if not h:
+            return None
+        try:
+            size = wintypes.DWORD(600)
+            buf = ctypes.create_unicode_buffer(size.value)
+            if not kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return None
+            return buf.value
+        finally:
+            kernel32.CloseHandle(h)
+    except Exception:
+        return None
+
+
+def _pid_is_our_listener(pid):
+    """True when the PID's image is a python runtime or this module's own
+    executable — i.e. it could actually be a running --listen instance.
+    Any other live image means the lock PID was recycled (jusched.exe,
+    browsers, ...) and the lock must be stolen."""
+    img = _pid_image(pid)
+    if not img:
+        return False
+    name = os.path.basename(img).lower()
+    return name in ("python.exe", "pythonw.exe") or "admin_build_generator" in name
+
+
+def _acquire_listener_lock():
+    """Single-listener guard: a second --listen instance must exit immediately.
+
+    Two concurrent listeners race on pending_updates/builds — one reads the
+    other's progress write (status=generating, queue wiped) as force-mode and
+    regenerates ALL tanks, and both share CHROME_COPY_DIR so each reconnect
+    kills the other's Chrome (incident 11.12.2026: 36 force cycles, 37
+    reconnects, ~1h40m of parallel running). Lock file holds the owner PID in
+    USER_DATA_DIR; a stale lock from a dead process — or from a PID recycled
+    by an unrelated process — is stolen."""
+    lock_path = None
+    try:
+        import config
+        lock_path = os.path.join(config.USER_DATA_DIR, "build_listener.lock")
+        if os.path.exists(lock_path):
+            try:
+                with open(lock_path, "r", encoding="utf-8") as f:
+                    old_pid = int((f.read().strip() or "0"))
+            except Exception:
+                old_pid = 0
+            if (old_pid and old_pid != os.getpid()
+                    and _pid_alive(old_pid) and _pid_is_our_listener(old_pid)):
+                print(f"[LISTEN] another listener already running (pid {old_pid}) - exiting")
+                return False
+            if old_pid and _pid_alive(old_pid) and not _pid_is_our_listener(old_pid):
+                print(f"[LISTEN] stale lock pid {old_pid} is not a listener (recycled) - stealing")
+        with open(lock_path, "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
+        return True
+    except Exception:
+        # Lock is best-effort: never block listening because of lock failure
+        return True
+
+
 def listen_mode(tank_db, wot_path=None):
     """Poll pending_updates and auto-generate. Periodically scan for game changes."""
+    if not _acquire_listener_lock():
+        return
     print(f"\n=== Listen Mode {'(WoT: ' + wot_path + ')' if wot_path else '(no WoT path)'} ===\n")
     _last_scan = -86400  # trigger initial scan immediately (24h interval)
     _last_wg = -21600  # trigger initial WG check immediately
@@ -1910,7 +2186,7 @@ def listen_mode(tank_db, wot_path=None):
                     print(f"[LISTEN] pipeline after change error: {e}")
                 _put_json(_rtdb_url("pending_updates/builds"), {
                     "status": "generating",
-                    "queue": changed,
+                    "queue": _queue_union(changed),
                     "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
                     "message": f"{len(changed)} tanks changed in scripts.pkg"
                 })
@@ -1930,7 +2206,7 @@ def listen_mode(tank_db, wot_path=None):
                         if changed:
                             _put_json(_rtdb_url("pending_updates/builds"), {
                                 "status": "generating",
-                                "queue": changed,
+                                "queue": _queue_union(changed),
                                 "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
                                 "message": f"{len(changed)} tanks changed per WG API trigger"
                             })

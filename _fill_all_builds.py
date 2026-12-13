@@ -40,6 +40,18 @@ for _icon, _eng in PERK_NAME_MAP.items():
     if _ks and _ks not in _EN_CREW_TO_ICON:
         _EN_CREW_TO_ICON[_ks] = _icon
 
+# English ration display names -> internal icon ids. The AI answers Slot 3 with
+# display names from the prompt ("Coffee with Cinnamon"), never the raw key,
+# so ci() needs this reverse map or the raw name ships into the build (#1452).
+from generate_prompt_v2 import NATION_RATIONS
+_SPECIAL_RATION_ICON = {"ussr": "ration", "germany": "chocolate",
+                        "usa": "cocacola", "france": "hotCoffee"}
+_RATION_DISPLAY_TO_ICON = {}
+for _n, _disp in NATION_RATIONS.items():
+    if _disp:
+        _RATION_DISPLAY_TO_ICON[_disp.lower().replace(' ', '').replace('-', '')] = \
+            _SPECIAL_RATION_ICON.get(_n.lower(), f"ration_{_n.lower()}")
+
 _PROGRESS = "_fill_progress.json"
 
 # --- helpers ---
@@ -111,7 +123,15 @@ def parse_build(text):
 
     def ci(name):
         n = name.strip().strip('*').strip()
+        # The prompt's Slot 3 line used to end with "(include nation ration)";
+        # the AI copies that annotation verbatim into its answer. Drop any
+        # nation-ration parenthetical so the real name can resolve (#1452).
+        n = re.sub(r'\s*\([^)]*nation[^)]*ration[^)]*\)', '', n, flags=re.I).strip()
         nl = n.lower().replace(' ','').replace('-','')
+        # 0. English ration display names from the prompt (e.g. "Coffee with
+        #    Cinnamon" -> ration_sweden) - the AI never answers with raw keys
+        rid = _RATION_DISPLAY_TO_ICON.get(nl)
+        if rid: return rid
         # 1. Direct AI internal name -> icon filename mapping
         equip_icon = _AI_EQUIP_TO_ICON.get(nl)
         if equip_icon: return equip_icon

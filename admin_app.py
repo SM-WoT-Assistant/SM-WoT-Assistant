@@ -764,8 +764,11 @@ def _fix_crashed_profile_prefs():
         if os.path.isfile(prefs):
             with open(prefs, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            if data.get("exit_type") == "Crashed":
-                data["exit_type"] = "Normal"
+            # exit_type is nested under "profile" (profile.exit_type pref) - the old
+            # top-level lookup never matched (silent no-op belt, #1650).
+            prof_entry = data.get("profile")
+            if isinstance(prof_entry, dict) and prof_entry.get("exit_type") == "Crashed":
+                prof_entry["exit_type"] = "Normal"
                 with open(prefs, "w", encoding="utf-8") as f:
                     json.dump(data, f)
         for sess in ("Last Session", "Current Session", "Last Tabs", "Last Version"):
@@ -2342,7 +2345,7 @@ class AdminApp:
             opts.add_argument("--no-default-browser-check")
             opts.add_argument("--window-size=1400,900")
             opts.add_argument("--window-position=-32000,-32000")
-            opts.add_argument("--disable-session-crashed-bubble")
+            opts.add_argument("--hide-crash-restore-bubble")  # real Chromium switch (#1650; old name was a no-op)
             _fix_crashed_profile_prefs()
             opts.add_experimental_option("excludeSwitches", ["enable-automation"])
             opts.add_experimental_option("useAutomationExtension", False)

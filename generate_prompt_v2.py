@@ -468,8 +468,18 @@ def get_crew_data_for_tank(tank_id, tier):
     crew_members = tank_crew.get('crew_members', [])
     role_skill_pools = crew_builds.get('_role_skill_pools', {})
     perk_policy = crew_builds.get('_perk_policy', {})
-    
-    primary_perk_count = perk_policy.get('primary_perk_count_by_tier', {}).get(str(tier), 6)
+
+    # primary_perk_count_by_tier ships in TWO shapes: dict {"10": 6} (written by
+    # build_crew_builds.py) and list [None, 6, ...] index-by-tier (RTDB sync copy).
+    # Accept both - a bare .get() on the list raised AttributeError and killed
+    # every uncached prompt generation (#1452 retry blocker).
+    _ptier = perk_policy.get('primary_perk_count_by_tier') or {}
+    if isinstance(_ptier, dict):
+        primary_perk_count = _ptier.get(str(tier), 6)
+    elif isinstance(_ptier, list) and 0 <= int(tier or 0) < len(_ptier) and _ptier[int(tier or 0)]:
+        primary_perk_count = _ptier[int(tier or 0)]
+    else:
+        primary_perk_count = 6
     
     result = {
         'crew_members': [],
@@ -698,7 +708,7 @@ Build Generated:
    * Loadout 2 (Advanced): [Type 1]: [Count] shells | [Type 2]: [Count] shells | [Type 3]: [Count] shells
  3. Consumables:
    * Loadout 1 (Main): Slot 1: [Item 1] | Slot 2: [Item 2] | Slot 3: [Item 3]
-   * Loadout 2 (Advanced): Slot 1: [Item 1] | Slot 2: [Item 2] | Slot 3: {nation_ration} (include nation ration)
+   * Loadout 2 (Advanced): Slot 1: [Item 1] | Slot 2: [Item 2] | Slot 3: {nation_ration}
  4. Crew Perks (same for both loadouts):
 {crew_roles_output}
 {output_fm_text}

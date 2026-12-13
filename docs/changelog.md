@@ -2,6 +2,57 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 13.12.2026
+
+- **#1452: фікси пайплайну генерації збірок + клас «wipe queue» + детекція відмов Google.**
+  `admin_build_generator.py`:
+  - **`_queue_union()`** — усі 4 записи `pending_updates/builds.queue` (daily sweep,
+    integrity cleanup, scripts.pkg scan, WG API trigger) тепер об'єднують чергу замість
+    повної заміни вузла; `_update_pending_status` merge-а наявний `queue` замість
+    replace (раніше будь-який progress-запис стирав чергу → паралельний слухач
+    тлумачив відсутність як force → 36 циклів force-all, інцидент 11.12.2026;
+    ретрай-черга 37 тегів зникла 12.12 через sweep). Display-вузол
+    `pending_updates/queue` (сайт) не чіпається.
+  - **Lock-файл слухача** `USER_DATA_DIR/build_listener.lock` (PID власника) +
+    захист від PID-recycling: `_pid_is_our_listener()` (QueryFullProcessImageNameW →
+    python.exe/pythonw.exe/admin_build_generator) — 13.12 stale pid від доушеного
+    процесу переробився на jusched.exe і блокував легітимний старт.
+  - **Валідація `validate_build_integrity`**: crew-перевірка приймає нормалізовані
+    КЛЮЧІ `EN_CREW_TO_ICON` (дзеркало клієнтського `EN_CREW_TO_ICON.get` — раніше
+    false-positive ~469/1028 збірок на голих назвах типу `sixthsense`);
+    `consumables_1/2` перевіряються через `_AI_CONS_TO_ICON` + наявність іконки
+    (клас `bad_consumable`: плейсхолдери `[item1]`, `ration_uk`, display-назви);
+    `field_mods` вимагається лише для tier 6–10 (промпт не питає їх для tier ≥11 →
+    танк 11 рівня ніколи не проходив).
+  - **`_submit_to_ai` (гонка 30с → 60с)**: body-fallback повертав тіло за
+    фіксованими 30с при `SELENIUM_TIMEOUT=60` (селектори контейнерів мертві) —
+    відповіді довші за 30с зрізались посеред генерації → 35/37 `ai_parse_fail`
+    13.12. Тепер: детекція відмови (`_is_ai_refusal`, маркери en/uk) → миттєвий
+    fail-fast, інакше повне вікно таймауту, по таймауту — останнє тіло (а не `None`).
+  - **`_dump_ai_failure()`** — сире тіло відповіді при parse-fail у
+    `%TEMP%/sm_wot_ai_fail_dumps` (останні 20 файлів): перший живий дамп
+    (R106_KV85) показав рядок відмови Google «Схоже, за цим пошуковим запитом
+    немає відповіді» — доказ, що відмови Google-side, а не парсера.
+  - **Chrome-бабл #1650**: `--disable-session-crashed-bubble` (не існує в Chromium,
+    мовчки ігнорився) → `--hide-crash-restore-bubble` (реальний свіч);
+    нормалізація `profile.exit_type` (вкладений шлях — top-level `data.get("exit_type")`
+    ніколи не збігався → обидва поясу були мертві) викликається з
+    `_copy_chrome_profile` (усі 3 шляхи копіювання) в обох застосунках.
+  `generate_prompt_v2.py`: перк-політика list/dict-tolerant (`.get(str(tier))` на
+  list кидав AttributeError → гинув будь-який некешований промпт); з шаблону
+  прибрано суфікс ` (include nation ration)` (AI копіював його в відповідь verbatim).
+  `_fill_all_builds.py`: `ci()` strip суфікса + мапа display-назв раціонів
+  («Coffee with Cinnamon» → `ration_sweden`) з того самого джерела `NATION_RATIONS`.
+  `admin_app.py`: той самий фікс `profile.exit_type` + реальний свіч бабла.
+  **Результати регену**: 44 танки з битими consumables → черга 37 (Ch68/Ch71 —
+  дата-пробіли, немає в `tank_slots_full`) → перший прогін 1/37 (Google AI Mode
+  відмовляє анонімним сесіям після ~150 запитів 10-11.12 — rate-limit IP);
+  живий тест-детект відмови за ~5с ✓. G183_Radkampfwagen відсутній у
+  `tank_slots_full.json` (G184 є) → `no_prompt` — прогалина даних, з черги
+  виключається. Діагностика Google: закрити Chrome користувача (cookies
+  locked → не копіюються) або повторити після охолодження; правило «>3 хв без
+  результату → планування/пошук помилки» (користувач, 13.12).
+
 ## 10.12.2026
 
 - **Етап 9 — реліз web-редактора v2.1.1 Beta (web-режим за замовчуванням у релізі).**
