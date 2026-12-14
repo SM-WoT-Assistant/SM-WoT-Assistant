@@ -1683,8 +1683,20 @@ class AdminApp:
                 if prompt and len(prompt) >= 50:
                     save_prompt(tag, prompt)
                     _upload_prompt(tag, prompt)
+                else:
+                    # Silent skip (13.12.2026 #1452): a tank without a
+                    # tank_slots_full entry produced no prompt, no log, no
+                    # report — the hole that hid G183's missing prompt.
+                    if isinstance(prompt, str) and prompt.startswith("Tank "):
+                        reason = "no_prompt: no tank_slots_full entry"
+                    else:
+                        reason = "no_prompt: nothing usable returned"
+                    self._log(f"[AUTO-PROMPT] {tag}: {reason}")
+                    report_fallback("admin_auto_prompt", tag, reason)
             except Exception as e:
                 self._log(f"[AUTO-PROMPT] {tag}: {e}")
+                report_fallback("admin_auto_prompt", tag,
+                                f"exception: {type(e).__name__}: {e}")
         if missing:
             _update_prompts_version()
             report_fallback("admin_app.auto_prompts", "missing_tanks",

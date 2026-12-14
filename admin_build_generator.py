@@ -1904,11 +1904,28 @@ def generate_builds(driver, tank_db, prompts, single_tag=None, force=False, queu
         # Get prompt
         prompt = prompts.get(tag)
         prompt_new = False
+        prompt_exc = None
         if not prompt or len(prompt) < 50:
-            prompt = generate_prompt(tag, tank_name)
-            prompt_new = True
-        if not prompt or len(prompt) < 50:
-            reasons[tag] = "no_prompt: generate_prompt returned nothing usable"
+            try:
+                prompt = generate_prompt(tag, tank_name)
+                prompt_new = True
+            except Exception as e:
+                # One broken tank must not kill the whole batch.
+                prompt = None
+                prompt_exc = f"{type(e).__name__}: {e}"
+        if (not prompt or len(prompt) < 50
+                or (isinstance(prompt, str) and prompt.startswith("Tank ")
+                    and prompt.endswith(" not found"))):
+            # The root cause has to be visible in the reason — the old generic
+            # text hid "Tank X not found" (missing tank_slots_full entry) and
+            # any exception from generate_prompt (#1452 G183_Radkampfwagen).
+            if prompt_exc:
+                reasons[tag] = f"no_prompt: generate_prompt raised {prompt_exc[:150]}"
+            elif isinstance(prompt, str) and prompt.startswith("Tank "):
+                reasons[tag] = ("no_prompt: no tank_slots_full entry "
+                                "(self-heal needs a listener run with --wot-path)")
+            else:
+                reasons[tag] = "no_prompt: generate_prompt returned nothing usable"
             print(f"    [FAIL] {reasons[tag]}")
             fail_count += 1
             if progress_callback:
@@ -2033,18 +2050,34 @@ def generate_builds(driver, tank_db, prompts, single_tag=None, force=False, queu
 
     # Every failure must reach the caller with its reason — reported to RTDB
     # error_reports (admin.html Errors) and embedded in the summary.
+    # 13.12.2026 (#1452): the old [:5] cap silently swallowed every failure
+    # past the first five — G183_Radkampfwagen's no_prompt produced 0 entries
+    # out of 286 fetched. Report EVERY tag; only the pathological force-all
+    # case (>100) falls back to one aggregate tail entry.
     if reasons:
+        items = [(t, r) for t, r in reasons.items() if t != "summary"]
         try:
             from firebase_reporter import report_fallback
-            for tag, reason in list(reasons.items())[:5]:
-                if tag == "summary":
-                    continue
-                report_fallback("admin_generation", tag, reason)
-        except Exception:
-            pass
-        summary = "; ".join(f"{t}={r}" for t, r in list(reasons.items())[:5])
-        if len(reasons) > 5:
-            summary += f" (+{len(reasons)-5} more)"
+            for tag, reason in items[:100]:
+                try:
+                    report_fallback("admin_generation", tag, reason)
+                except Exception as e:
+                    print(f"[REPORTER] report_fallback failed for {tag}: {e}")
+            if len(items) > 100:
+                rest = ", ".join(t for t, _ in items[100:110])
+                more = len(items) - 100
+                try:
+                    report_fallback(
+                        "admin_generation", "batch_overflow",
+                        f"{more} further failures not reported individually: "
+                        f"{rest}{'...' if more > 10 else ''}")
+                except Exception as e:
+                    print(f"[REPORTER] report_fallback failed: {e}")
+        except Exception as e:
+            print(f"[REPORTER] failure report loop failed: {e}")
+        summary = "; ".join(f"{t}={r}" for t, r in items[:10])
+        if len(items) > 10:
+            summary += f" (+{len(items)-10} more)"
         reasons["summary"] = summary
         print(f"[FAILED] {summary}")
     return (len(done_tags) > 0, done_tags, reasons)
@@ -2156,6 +2189,19 @@ def listen_mode(tank_db, wot_path=None):
     if not _acquire_listener_lock():
         return
     print(f"\n=== Listen Mode {'(WoT: ' + wot_path + ')' if wot_path else '(no WoT path)'} ===\n")
+    if not wot_path:
+        # Silent trap (13.12.2026 #1452): without --wot-path the client
+        # self-heal for tanks missing from tank_slots_full is disabled, so
+        # every such tank fails with no_prompt and nothing says why.
+        print("[LISTEN] WARNING: started without --wot-path — client self-heal "
+              "for tanks missing from tank_slots_full is DISABLED")
+        try:
+            from firebase_reporter import report_fallback
+            report_fallback("admin_listen", "wot_path",
+                            "listener started without --wot-path; "
+                            "tank_slots_full self-heal disabled")
+        except Exception as e:
+            print(f"[REPORTER] failed to report missing wot_path: {e}")
     _last_scan = -86400  # trigger initial scan immediately (24h interval)
     _last_wg = -21600  # trigger initial WG check immediately
     _last_sweep = -86400  # trigger initial fill sweep immediately
@@ -2266,9 +2312,31 @@ def listen_mode(tank_db, wot_path=None):
                 err_msg = reasons.get("summary") or "Generation failed" if reasons else "Generation failed"
                 _update_pending_status("builds", "done" if ok else "error",
                     "Completed successfully" if ok else err_msg)
+                if not ok:
+                    # Headless listener has no admin_app GUI around — surface
+                    # the failure as a tray balloon (pure ctypes, same pattern
+                    # as tray_watcher) so it reaches all feedback channels.
+                    try:
+                        from tray_watcher import _show_balloon
+                        _show_balloon("SM WoT Assistant",
+                                      f"Builds generation failed: {err_msg[:180]}")
+                    except Exception as e:
+                        print(f"[LISTEN] balloon failed: {e}")
             except Exception as e:
                 _update_pending_status("builds", "error", str(e))
                 traceback.print_exc()
+                try:
+                    from firebase_reporter import report_fallback
+                    report_fallback("admin_listen", "generate_builds",
+                                    f"{type(e).__name__}: {e}")
+                except Exception as re_:
+                    print(f"[REPORTER] failed to report batch error: {re_}")
+                try:
+                    from tray_watcher import _show_balloon
+                    _show_balloon("SM WoT Assistant",
+                                  f"Builds generation crashed: {str(e)[:180]}")
+                except Exception as be:
+                    print(f"[LISTEN] balloon failed: {be}")
             finally:
                 driver.quit()
 

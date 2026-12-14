@@ -2,6 +2,38 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 15.12.2026
+
+- **#1452: аудит каналів сповіщень — «скандал G183» (відсутній промпт не дійшов ніде).**
+  Аудит показав: `no_prompt` для G183_Radkampfwagen дав **0 записів** у RTDB
+  `error_reports` із 286 вибраних (Ch68/Ch71 — є, G183 — ні). Корінь:
+  `generate_builds` репортив лише **перші 5 причин** (`list(reasons.items())[:5]`)
+  через мовчазний `except: pass` — G183 був 6-м у черзі → проковтнутий; навіть у
+  `pending summary` потрапив лише в «+N more». Headless-слухач (`--listen`) узагалі
+  не мав жодного видимого каналу, крім консолі (admin_app balloon працює лише при
+  генерації з GUI). Фікси в `admin_build_generator.py`:
+  - **Повний звіт причин**: усі `reasons` (крім summary) йдуть у `error_reports`
+    з `context=тег`; лише для патологічного force-all (>100) — один агрегований
+    хвостовий запис; `except: pass` замінено на логування; summary — перші 10 + лічильник.
+  - **Причина `no_prompt` з коренем**: ловиться відповідь `generate_prompt` —
+    `"Tank X not found"` → `no tank_slots_full entry (self-heal needs --wot-path)`,
+    виняток → `raised <Type>: <msg>`; етап промпту в try (один битий танк не вбиває батч).
+  - **Guard `--wot-path`**: старт слухача без нього → console WARNING +
+    `report_fallback(admin_listen/wot_path)` (13.12 я сам наступив на цю пастку:
+    мовчазний `None` → self-heal вимкнено → `no_prompt` без пояснення).
+  - **`listen_mode` except батчу** → тепер і `report_fallback`, а не лише status+traceback.
+  - **`admin_app` AUTO-PROMPT**: гілка `else` (промпт не створився) раніше була
+    повністю мовчазною → тепер `_log` + `report_fallback(admin_auto_prompt)`.
+  - **Headless-балон**: при `status=error` слухач показує pure-ctypes балон
+    (`tray_watcher._show_balloon`, конвенція заголовка "SM WoT Assistant") —
+    канал існує навіть без запущеної адмінки; живий тест-балон ✓.
+  Верифікація: AST обох файлів + ізольований пробник **16/16 PASS** (реальний
+  G183-шлях → причина з коренем + report з тегом; 12 танків → 12 записів замість 5
+  старого cap; exception → `raised RuntimeError`; статичні перевірки 4 фіксів;
+  імпорт `_show_balloon`). Свідомо НЕ відстежується (документовано): `_put_json`
+  без admin-кредів (print-only), клієнт «збірка з'явиться при синк» (кінцевий
+  користувач бездіє), legacy `_fill_all_builds.py`.
+
 ## 13.12.2026
 
 - **#1452: фікси пайплайну генерації збірок + клас «wipe queue» + детекція відмов Google.**
