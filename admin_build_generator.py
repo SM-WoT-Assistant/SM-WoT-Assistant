@@ -1790,6 +1790,36 @@ def _persist_client_tank_data(tag, db_rec, slots_rec, crew_rec):
             print(f"[WARN] crew_builds.json persist failed: {e}")
 
 
+def _self_heal_slots(tag, wot_path, db_rec):
+    """Add a tank_slots_full entry for a tank that IS in tank_db but missing
+    from tank_slots_full — the G183_Radkampfwagen class (15.12.2026 #1452):
+    the old self-heal only ran when the tag was absent from tank_db, so a
+    data gap in tank_slots_full could never repair itself and generate_prompt
+    kept returning "Tank X not found" forever.
+
+    Builds the record from the client XML (scripts.pkg), updates the
+    in-memory dicts generate_prompt reads, and persists to disk.
+    Returns True when the slots record exists afterwards.
+    """
+    if tag in _gp.tank_slots:
+        return True
+    if not wot_path:
+        return False
+    try:
+        slots_rec, crew_rec = _slots_and_crew_from_client(tag, wot_path)
+    except Exception as e:
+        print(f"[BUILD] {tag}: slots self-heal failed: {e}")
+        return False
+    if not slots_rec:
+        return False
+    _gp.tank_slots[tag] = slots_rec
+    if crew_rec:
+        _gp.crew_builds.setdefault("tanks", {})[tag] = crew_rec
+    _persist_client_tank_data(tag, db_rec, slots_rec, crew_rec)
+    print(f"[BUILD] {tag}: tank_slots_full entry self-healed from client")
+    return True
+
+
 def generate_builds(driver, tank_db, prompts, single_tag=None, force=False, queue=None, wot_path=None, progress_callback=None):
     """Generate builds for specified tanks.
 
@@ -1829,12 +1859,14 @@ def generate_builds(driver, tank_db, prompts, single_tag=None, force=False, queu
                 reasons[single_tag] = "unknown_tank: not found in DB or client scripts.pkg"
                 print(f"[BUILD] {single_tag}: {reasons[single_tag]}")
                 return (False, [], reasons)
+        _self_heal_slots(single_tag, wot_path, tank_db[single_tag])
         all_tags = [single_tag]
         total = 1
     elif queue is not None:
         all_tags = []
         for t in queue:
             if t in tank_db:
+                _self_heal_slots(t, wot_path, tank_db[t])
                 all_tags.append(t)
             else:
                 try:
@@ -2403,4 +2435,11 @@ def main():
         print("\nDone.")
 
 if __name__ == "__main__":
+    # Redirected stdout on Windows defaults to cp1251: tank names like "Mäuschen"
+    # crashed the whole listen batch with UnicodeEncodeError (15.12.2026 #1452).
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+        except Exception:
+            pass
     main()

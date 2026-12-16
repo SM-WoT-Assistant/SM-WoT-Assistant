@@ -43977,5 +43977,111 @@
     "has_post_progression": true,
     "nation": "sweden",
     "post_progression_tree": "S41_BV_111"
+  },
+  "G183_Radkampfwagen": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "driver",
+      "loader"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "germany",
+    "equipment_slot_types": [
+      2,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_MT_sniper"
+  },
+  "Ch68_PGZ_70": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "gunner",
+      "driver",
+      "loader",
+      "loader"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "china",
+    "equipment_slot_types": [
+      2,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_MT_support"
+  },
+  "Ch71_WZ_219": {
+    "crew_roles": [
+      "commander",
+      "driver",
+      "gunner"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "china",
+    "equipment_slot_types": [
+      3,
+      1,
+      1
+    ],
+    "post_progression_tree": "Ch71_WZ_219"
   }
 }

@@ -2,6 +2,25 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 16.12.2026
+
+- **#1452: self-heal для танків у `tank_db` без запису в `tank_slots_full` (клас G183) + краш слухача на cp1251.**
+  - **Self-heal**: `generate_builds` тепер лікує танк, який є в `tank_db.json`, але
+    відсутній у `tank_slots_full.json` (раніше self-heal спрацьовував лише коли танка
+    не було й у `tank_db`). Живий доказ (15.12, слухач з `--wot-path`):
+    `Ch68_PGZ_70` і `Ch71_WZ_219` → `[BUILD] ... self-healed from client` → промпт →
+    `[OK] uploaded` (RTDB: `consumables_2` канонічні). У `tank_slots_full.json`
+    додано G183_Radkampfwagen + Ch68 + Ch71; у `prompts_cache.json` — 2 промпти.
+  - **Краш cp1251**: `print(...)` рядка 1929 у `generate_builds` на імені `Mäuschen`
+    (G110_Typ_205) → `UnicodeEncodeError: 'charmap' codec can't encode '\xe4'` —
+    перенаправлений stdout у Windows типово cp1251 → виняток обірвав батч на 9/38
+    (status=error, черга ціла — merge-фікс спрацював). Фікс:
+    `sys.stdout/stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)`
+    на старті `__main__` в `admin_build_generator.py` та `admin_app.py`
+    (line_buffering → прогрес у лог-файлі видно в реальному часі, а не блоками).
+  - Верифікація: AST ×2 + пробник (реальний redirected stdout без PYTHONIOENCODING):
+    без фіксу — UnicodeEncodeError, з фіксом — ALL PASS.
+
 ## 15.12.2026
 
 - **#1452: аудит каналів сповіщень — «скандал G183» (відсутній промпт не дійшов ніде).**

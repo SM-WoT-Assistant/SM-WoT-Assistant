@@ -3466,4 +3466,11 @@ def main():
     ctypes.windll.kernel32.CloseHandle(mutex)
 
 if __name__ == "__main__":
+    # Redirected stdout on Windows defaults to cp1251: tank names like "Mäuschen"
+    # crashed the whole listen batch with UnicodeEncodeError (15.12.2026 #1452).
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+        except Exception:
+            pass
     main()
