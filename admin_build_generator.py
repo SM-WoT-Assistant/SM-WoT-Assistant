@@ -982,6 +982,34 @@ def _dump_ai_failure(tag, response):
     except Exception:
         pass
 
+def _dump_integrity_fail(tag, build_data, issues):
+    """Save the parsed build that failed the upload gate (diagnosis evidence:
+    which crew skill / consumable broke validation - the AI response itself is
+    gone by this point). Temp-only, bounded to the newest 20 files of this
+    prefix, never raises - a dump problem must not break generation."""
+    try:
+        import tempfile
+        dump_dir = os.path.join(tempfile.gettempdir(), "sm_wot_ai_fail_dumps")
+        os.makedirs(dump_dir, exist_ok=True)
+        ts = time.strftime("%Y%m%d_%H%M%S")
+        safe_tag = re.sub(r"[^A-Za-z0-9_.-]", "_", tag)
+        path = os.path.join(dump_dir, f"integrity_{safe_tag}_{ts}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"tag": tag, "issues": issues, "build": build_data},
+                      f, ensure_ascii=False, indent=2)
+        old = sorted(
+            (os.path.join(dump_dir, n) for n in os.listdir(dump_dir)
+             if n.startswith("integrity_")),
+            key=os.path.getmtime)
+        for stale in old[:-20]:
+            try:
+                os.remove(stale)
+            except OSError:
+                pass
+        print(f"    [INTEGRITY] build dumped: {path}")
+    except Exception:
+        pass
+
 # ── Response parsing ────────────────────────────────
 def _parse_popular_response(text, tank_db):
     """Parse popular tanks list from AI response."""
@@ -1025,13 +1053,18 @@ def _upload_build(tag, build_data):
         return False, "incomplete_build"
     is_valid, issues = validate_build_integrity(tag, build_data)
     if not is_valid:
+        _dump_integrity_fail(tag, build_data, issues)
         bad_perks = [i for i in issues if i.startswith("crew_bad_perk:")]
         if bad_perks:
-            reason = f"integrity_fail: {len(bad_perks)} bad crew perk names"
-            print(f"    [INTEGRITY] {tag}: {len(bad_perks)} bad crew perk names — skipping upload")
+            # names, not just the count - the reason travels to console +
+            # pending_updates + error_reports (#2309/#2311: an audit must show
+            # WHICH perk was rejected, otherwise the class is undiagnosable)
+            names = ", ".join(i.split(":", 1)[1] for i in bad_perks)
+            reason = f"integrity_fail: {len(bad_perks)} bad crew perk names: {names}"[:160]
+            print(f"    [INTEGRITY] {tag}: bad crew perk names: {names} - skipping upload")
         else:
             reason = f"integrity_fail: {', '.join(issues[:3])}"
-            print(f"    [INTEGRITY] {tag}: {', '.join(issues[:3])} — skipping upload")
+            print(f"    [INTEGRITY] {tag}: {', '.join(issues[:3])} - skipping upload")
         return False, reason
     ts = time.strftime("%Y-%m-%dT%H:%M:%S")
     url = _rtdb_url(f"builds/tanks/{tag}")
