@@ -40,6 +40,19 @@ for _icon, _eng in PERK_NAME_MAP.items():
     if _ks and _ks not in _EN_CREW_TO_ICON:
         _EN_CREW_TO_ICON[_ks] = _icon
 
+# Client .mo display names (crew_perks.json) -> perk id. The legacy names above
+# are stale ("Relayer" vs the client's real "Situational Awareness"); the AI
+# answers with the real client name and parse_build must map it to the same
+# perk id (#1452 crew_bad_perk false positives, #2240 client provenance).
+from generate_prompt_v2 import CREW_ID_TO_DISPLAY
+for _pid, _eng in CREW_ID_TO_DISPLAY.items():
+    _k = _eng.strip().lower()
+    if _k and _k not in _EN_CREW_TO_ICON:
+        _EN_CREW_TO_ICON[_k] = _pid
+    _ks = _k.replace(' ', '').replace('-', '')
+    if _ks and _ks not in _EN_CREW_TO_ICON:
+        _EN_CREW_TO_ICON[_ks] = _pid
+
 # English ration display names -> internal icon ids. The AI answers Slot 3 with
 # display names from the prompt ("Coffee with Cinnamon"), never the raw key,
 # so ci() needs this reverse map or the raw name ships into the build (#1452).

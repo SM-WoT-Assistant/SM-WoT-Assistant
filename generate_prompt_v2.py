@@ -122,6 +122,37 @@ PERK_NAME_MAP = {
 }
 
 
+def _load_crew_display_map():
+    """Client .mo crew perk id -> English display name (crew_perks.json).
+
+    PERK_NAME_MAP above carries legacy names (e.g. "Relayer" where the client
+    now says "Situational Awareness") — the parsed .mo cache written by
+    language_module on the user's machine is the source of truth (#2240).
+    Missing file -> empty map, PERK_NAME_MAP keeps working as fallback.
+    """
+    try:
+        with open(os.path.join(_cfg.USER_DATA_DIR, "localization", "en",
+                               "crew_perks.json"), "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        out = {}
+        for msgid, val in raw.items():
+            if msgid.endswith("/name") and isinstance(val, str):
+                name = val.strip()
+                if name and "/" not in name and not name.startswith("#") and name != "?empty?":
+                    out[msgid[:-5]] = name
+        return out
+    except Exception:
+        return {}
+
+
+CREW_ID_TO_DISPLAY = _load_crew_display_map()
+
+
+def crew_display(perk_id):
+    """English display name for a crew perk id: client .mo first, legacy map fallback."""
+    return CREW_ID_TO_DISPLAY.get(perk_id) or PERK_NAME_MAP.get(perk_id, perk_id)
+
+
 _FALLBACK_BY_TIER = {
     1: [
         "camouflageNet_tier3", "coatedOptics_tier3", "enhancedAimDrives_tier3",
@@ -498,7 +529,7 @@ def get_crew_data_for_tank(tank_id, tier):
         for r in roles_to_check:
             if r in role_skill_pools:
                 for perk_id in role_skill_pools[r]:
-                    perk_name = PERK_NAME_MAP.get(perk_id, perk_id)
+                    perk_name = crew_display(perk_id)
                     perks_for_member.add(perk_name)
         
         result['crew_members'].append({
@@ -618,7 +649,7 @@ def generate_prompt(tank_id, tank_name=None):
         
         if also:
             primary_perks = ROLE_SKILL_POOLS.get(pool_role, [])
-            primary_names = sorted(set([PERK_NAME_MAP.get(p, p) for p in primary_perks]))
+            primary_names = sorted(set([crew_display(p) for p in primary_perks]))
             if primary_names:
                 crew_perks_section += f"{role} (primary, choose {primary_perk_count}): {', '.join(primary_names)}\n"
                 perks_list = ", ".join([f"Perk {i+1}" for i in range(primary_perk_count)])
@@ -628,7 +659,7 @@ def generate_prompt(tank_id, tank_name=None):
                 if extra_role not in seen_secondary:
                     seen_secondary.add(extra_role)
                     extra_perks = ROLE_SKILL_POOLS.get(extra_role, [])
-                    extra_names = sorted(set([PERK_NAME_MAP.get(p, p) for p in extra_perks]))
+                    extra_names = sorted(set([crew_display(p) for p in extra_perks]))
                     crew_perks_section += f"{extra_role} (secondary, choose {secondary_perk_count}): {', '.join(extra_names)}\n"
                     extra_list = ", ".join([f"Perk {i+1}" for i in range(secondary_perk_count)])
                     crew_roles_output += f"   * {extra_role}: [{extra_list}] (choose {secondary_perk_count})\n"

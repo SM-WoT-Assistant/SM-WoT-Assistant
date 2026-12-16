@@ -30,6 +30,27 @@
     (line_buffering → прогрес у лог-файлі видно в реальному часі, а не блоками).
   - Верифікація: AST ×2 + пробник (реальний redirected stdout без PYTHONIOENCODING):
     без фіксу — UnicodeEncodeError, з фіксом — ALL PASS.
+- **#1452: crew-перки — назви з клієнтського `.mo` у рантаймі (клас `crew_bad_perk`).**
+  - Корінь `integrity_fail: bad crew perk names` (9 тегів: G112_KanonenJagdPanzer,
+    G119_Panzer58, G147_Kunze_Panzer, G91_Pro_Ag_A, It38_Donnola, G16_PzVIB_Tiger_II,
+    G187_Taschenratte, G22_Sturmpanzer_II, Pl44_Kolczatka): AI відповідав **реальними**
+    назвами з клієнта (`Situational Awareness` / `Controlled Impact` / `Sound Detection`),
+    а хардкод `PERK_NAME_MAP` мав застарілі (`Relayer`, `Ramming Master`,
+    `Enemy Shot Predictor`) → `parse_build` не мапив у id → сира назва в збірці →
+    та сама застаріла мапа відхиляла її в валідаторі.
+  - Фікс (B): назви перків у рантаймі з клієнтського `localization/en/crew_perks.json`
+    (id→display) для **обох** споживачів: рендеру пулів у промпті (`generate_prompt_v2`)
+    та валідного набору валідатора (`admin_build_generator.validate_build_integrity`
+    + `_EN_CREW_TO_ICON` у `_fill_all_builds`); `PERK_NAME_MAP` — лише фолбек.
+    Дотримано #2240: джерело — файл клієнта, не хардкод.
+  - Промпти оновлено масово (замість «поступово»): локально 982 → **усі 1018 =
+    `WOT Tank:`**; RTDB **993/993** (запис лише через admin-токен — API-key PUT
+    дає `401 Permission denied`), `prompts/version` → **115**; дорогою виправлено
+    баг першої спроби — подвійне двокрапка `WOT Tank:: T1` (зсув `[4:]` → `[5:]`).
+  - Верифікація: AST ×3 + ізольований пробник **21/21 PASS** (пули, parse, валідатор,
+    друки відхиляються, реальний дамп Pl44 проходить) + **живий прогін слухача:
+    9/9 `[OK] uploaded`, fail=0**, `builds/version` → 38, 0 integrity-фейлів в
+    `error_reports`; локальні промпти всіх 9 = `WOT Tank:` (локально + RTDB).
 
 ## 15.12.2026
 

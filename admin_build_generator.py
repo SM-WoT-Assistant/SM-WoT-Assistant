@@ -1405,6 +1405,18 @@ def validate_build_integrity(tag, build_data):
         # "sixthssense" and garbage like "perk1" are NOT keys and stay rejected)
         valid_icons.update(k.lower().replace(' ', '').replace('-', '')
                            for k in _EN_CREW_TO_ICON)
+        # Client .mo display names + perk ids (crew_perks.json): the AI answers
+        # with the REAL client names ("Situational Awareness") even when the
+        # legacy prompt said "Relayer" — without these the whole crew_bad_perk
+        # class false-positived (~295 builds, #1452/#2850; #2240 provenance).
+        try:
+            from generate_prompt_v2 import CREW_ID_TO_DISPLAY
+            valid_icons.update(v.lower().replace(' ', '').replace('-', '')
+                               for v in CREW_ID_TO_DISPLAY.values())
+            valid_icons.update(k.lower().replace(' ', '').replace('-', '')
+                               for k in CREW_ID_TO_DISPLAY)
+        except Exception:
+            pass
         for item in crew:
             if not isinstance(item, (list, tuple)) or len(item) < 2:
                 issues.append("crew_bad_format")
