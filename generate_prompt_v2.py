@@ -676,7 +676,7 @@ CRITICAL: List each loadout's equipment IN SLOT ORDER (Slot 1 first, Slot 2 seco
         equip_output = ""
     
     prompt = f"""{current_year} year
-Tank: {tank_name}
+WOT Tank: {tank_name}
 
 [INSTRUCTION CONTEXT & PURPOSE]
 This instruction acts as a configuration generator for the game World of Tanks. Its purpose is to process the requested tank name and output a highly precise, machine-readable competitive build. This output will be directly parsed by a downstream Python application.
