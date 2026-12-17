@@ -2458,7 +2458,12 @@ class StatsAI:
         ai_crew = {}
         ai_crew_also = {}  # Secondary role skills
 
-        for role, skills in (build_crew or []):
+        for _entry in (build_crew or []):
+            # Firebase стрипає порожні масиви: ["gunner_2", []] зберігається
+            # як ["gunner_2"] (len 1) -> unpack крав би SETUP view (#1452)
+            if not isinstance(_entry, (list, tuple)) or len(_entry) < 2:
+                continue
+            role, skills = _entry
             r_lower = role.lower()
             
             if role == "loader_radio":

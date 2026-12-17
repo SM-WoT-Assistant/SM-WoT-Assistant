@@ -72,6 +72,23 @@ PERK_POLICY = crew_builds.get('_perk_policy', {})
 DEFAULT_PRIMARY_PERK_COUNT = PERK_POLICY.get('default_primary_perk_count', 6)
 PRIMARY_PERK_COUNT_BY_TIER = PERK_POLICY.get('primary_perk_count_by_tier', {})
 
+
+def _base_role(role):
+    """gunner_2 -> gunner, radioman_1 -> radioman.
+
+    _role_skill_pools має ЛИШЕ базові ролі (commander/driver/gunner/loader/
+    radioman), а crew_builds.tanks може містити окремих членів зі
+    числовим суфіксом (34 танки, напр. A09_T1_hvy gunner_2). Без цього
+    fallback'у пул для такої ролі порожній -> промпт містить
+    "gunner_2 (choose 6): " з порожнім списком -> AI повертає порожні
+    скіли -> ["gunner_2", []] -> Firebase стрипає [] -> RTDB зберігає
+    ["gunner_2"] (len 1) -> crew_bad_format + розбіжність локал/RTDB.
+    """
+    head, sep, tail = role.rpartition('_')
+    if sep and tail.isdigit() and head:
+        return head
+    return role
+
 PERK_NAME_MAP = {
     'commander_sixthSense': 'Sixth Sense',
     'commander_practical': 'Eagle Eye',
@@ -527,8 +544,11 @@ def get_crew_data_for_tank(tank_id, tier):
         
         perks_for_member = set()
         for r in roles_to_check:
-            if r in role_skill_pools:
-                for perk_id in role_skill_pools[r]:
+            pool = role_skill_pools.get(r)
+            if pool is None:
+                pool = role_skill_pools.get(_base_role(r))
+            if pool:
+                for perk_id in pool:
                     perk_name = crew_display(perk_id)
                     perks_for_member.add(perk_name)
         
@@ -644,8 +664,10 @@ def generate_prompt(tank_id, tank_name=None):
         also = member.get('also', [])
         
         pool_role = role
-        if role == 'loader_radio':
+        if pool_role == 'loader_radio':
             pool_role = 'loader'
+        elif pool_role not in ROLE_SKILL_POOLS:
+            pool_role = _base_role(pool_role)
         
         if also:
             primary_perks = ROLE_SKILL_POOLS.get(pool_role, [])
@@ -658,7 +680,10 @@ def generate_prompt(tank_id, tank_name=None):
             for extra_role in also:
                 if extra_role not in seen_secondary:
                     seen_secondary.add(extra_role)
-                    extra_perks = ROLE_SKILL_POOLS.get(extra_role, [])
+                    extra_pool = ROLE_SKILL_POOLS.get(extra_role)
+                    if extra_pool is None:
+                        extra_pool = ROLE_SKILL_POOLS.get(_base_role(extra_role), [])
+                    extra_perks = extra_pool
                     extra_names = sorted(set([crew_display(p) for p in extra_perks]))
                     crew_perks_section += f"{extra_role} (secondary, choose {secondary_perk_count}): {', '.join(extra_names)}\n"
                     extra_list = ", ".join([f"Perk {i+1}" for i in range(secondary_perk_count)])

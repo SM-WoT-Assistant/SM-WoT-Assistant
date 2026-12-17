@@ -2,6 +2,30 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 17.12.2026
+
+- **#1452: двошаровий корінь `crew_bad_format` для A09/A10 — порожній пул `gunner_2` + стрип `[]` у Firebase.**
+  - **Корінь 1 (промпт)**: `_role_skill_pools` містить лише базові ролі, а `crew_builds.tanks`
+    має окремих членів `gunner_2`/`radioman_2` (34 танки) → рендер секції екіпажу отримував
+    порожній пул → `gunner_2 (choose 6): ` без скілів → AI іноді повертав `[]`.
+    Фікс: `_base_role()` fallback у `generate_prompt_v2.py:76` (застосування :549/:670/:685).
+  - **Корінь 2 (Firebase)**: RTDB стрипає порожні масиви — PUT `["gunner_2", []]` →
+    GET `["gunner_2"]` (доведено прямою пробою) → `validate_build_integrity` бачив
+    1-елементний запис → `crew_bad_format`, тоді як локальний кеш (той самий `ts`)
+    пройшував валідацію — розбіжність локал ≠ RTDB при `[OK] uploaded`.
+    Фікс: `_fb_strip_empty()` у `admin_build_generator.py:1050` — перед
+    `validate_build_integrity` + `_put_json` + `_save_ai_build_cache` (:1077),
+    локал = Firebase.
+  - **Гарди клієнта**: розпакування запису екіпажу `len < 2` у
+    `stats_ai.py:2464` (`_compute_crew_slots`) та `ai_engine.py:390/:487`
+    (validate crew + `_most_common`) — раніше `["gunner_2"]` крав би SETUP view.
+  - **Реген промптів**: 82 теги (черга 55 ∪ 34 з `_N`-ролями) повністю перегенеровано
+    поточним кодом: `prompts_cache.json` 82 записи + RTDB `prompts/tanks/*` 82/82 PUT,
+    `prompts/version` 175 → 176. A09 кешований промпт: `gunner_2` = 12 скілів.
+  - Верифікація: AST ×4; ізольований пробник поза репо **11/11 PASS**
+    (пули A09/G184/R45, strip-поведінка == Firebase-проба, validate на стрипнутому
+    записі → `crew_bad_format`, валідний запис проходить, клієнтський гард).
+
 ## 16.12.2026
 
 - **#1452: заголовок промпта `WOT Tank:` (ручний тест Google AI Mode).**

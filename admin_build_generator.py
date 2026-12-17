@@ -1047,10 +1047,34 @@ def _parse_popular_response(text, tank_db):
     return result[:30]
 
 # ── Firebase uploads ────────────────────────────────
+def _fb_strip_empty(obj):
+    """Дзеркалює поведінку Firebase RTDB: порожні масиви НЕ зберігаються.
+
+    Проба 17.12.2026 (#1452 A09/A10): PUT {field_mods: []} -> GET ключ
+    зник; PUT ["gunner_2", []] -> GET ["gunner_2"] (len 1) -> клієнтський
+    for role, skills краниться, валідатор дає crew_bad_format. Локальний
+    кеш зберігав оригінал -> розбіжність локал/RTDB при ОДНОМУ ts. Застосовуємось
+    ПЕРЕД валідацією, PUT і збереженням, щоб кеш і RTDB завжди містили
+    однакові дані, а валідатор бачив реальний вміст запису.
+    """
+    if isinstance(obj, dict):
+        return {k: _fb_strip_empty(v) for k, v in obj.items()
+                if not (isinstance(v, list) and len(v) == 0)}
+    if isinstance(obj, list):
+        out = []
+        for v in obj:
+            sv = _fb_strip_empty(v)
+            if isinstance(sv, list) and len(sv) == 0:
+                continue
+            out.append(sv)
+        return out
+    return obj
+
 def _upload_build(tag, build_data):
     """Returns (ok: bool, reason: str). reason is '' on success."""
     if not build_data or not _is_build_complete(build_data):
         return False, "incomplete_build"
+    build_data = _fb_strip_empty(build_data)
     is_valid, issues = validate_build_integrity(tag, build_data)
     if not is_valid:
         _dump_integrity_fail(tag, build_data, issues)

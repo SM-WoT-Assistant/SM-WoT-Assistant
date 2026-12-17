@@ -385,7 +385,11 @@ class AIEngine:
         if len(crew) < 1:
             issues.append("crew")
         else:
-            for role, skills in crew:
+            for _entry in crew:
+                # Firebase-стрипнуті записи ["gunner_2"] (len 1) не розпаковуються
+                if not isinstance(_entry, (list, tuple)) or len(_entry) < 2:
+                    continue
+                role, skills = _entry
                 invalid = [s for s in skills if s not in VALID_CREW_SKILLS and not s.startswith("commander_") and not s.startswith("gunner_") and not s.startswith("driver_") and not s.startswith("loader_") and not s.startswith("radioman_")]
                 if len(invalid) > len(skills) * 0.5:
                     issues.append(f"crew_{role}")
@@ -479,7 +483,10 @@ class AIEngine:
         for n in normalized:
             crew = n.get("crew", [])
             if isinstance(crew, list):
-                for role, skills in crew:
+                for _entry in crew:
+                    if not isinstance(_entry, (list, tuple)) or len(_entry) < 2:
+                        continue
+                    role, skills = _entry
                     if role not in crew_by_role:
                         crew_by_role[role] = []
                     crew_by_role[role].append(skills if isinstance(skills, list) else [])
