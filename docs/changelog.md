@@ -4,6 +4,13 @@
 
 ## 19.12.2026
 
+- **Web UI: прибрано подвійний рядок вікнових кнопок («вікно у вікні»), Ctrl+A/Ctrl+Z повернуто системі, трей-restore ре-спавнить shell, іконка EXE.**
+  - **«Вікно у вікні»**: нативний титул Windows (— □ ✕, `web_shell.py frameless=False`) + web-шапка з власними `btnMin`/`btnClose` (index.html:35-36) = два рядки вікнових контролів. Прибрано кнопки зі шапки (`index.html`, `app.js` — `s7Minimize`/`s7CloseWindow` + слухачі; ендпоінти `/api/web/minimize|close` лишено — їх тістить `test_stage7.py:300`). Лишається один нативний рядок, як у будь-якій програмі; шапка = тільки app-кнопки.
+  - **Ctrl+A/Ctrl+Z не працювали на ПК**: `main.py:2983-2984` реєстрував `keyboard.add_hotkey(..., suppress=True)` — глобальний хук ковтав комбінації **системно**, поки застосунок живе у трей (додано 25.06/28.07.2026). Фікс: Tk-режим → `root.bind_all("<Control-a>/<Control-z>")` (віконний scope) з гардом текстового поля (`_focus_in_text_field` — нативний Entry select-all); web-режим → `paint.js` шле `KeyA/KeyZ` на `/api/paint/key` (нові гілки в `web_bridge`: `_toggle_select_all` / `ctrl_z_undo`), поза полями `preventDefault`, у полях — нативна поведінка.
+  - **Трей без вікна (односторонні двері)**: нативна ✕ → `WM_CLOSE` → вмирає shell-процес → трей; `_web_restore_from_tray` при `hwnd=0` був no-op. Фікс: мертвий `_shell_proc` → `_launch_web_shell()` (перезапуск; живий, але ще не зареєстрував HWND — не чіпаємо, вікно з'явиться саме).
+  - **Іконка EXE**: `wot_assistant.spec` — `icon` шукався через `root = dirname(SPECPATH)` = батьківська папка репо → ніколи не знаходився → дефолтна іконка Python. Тепер шлях від `SPEC` (повний шлях до spec, `build_main.py:1187`). `root` свідомо не чіпається — його datas мертві, пробудження включило б deprecated `maps/` у бандл.
+  - Верифікація: AST OK (main.py, web_bridge.py, spec) + `node --check` (app.js, paint.js).
+
 - **#1452: завершення — 19 нових танків без збірок згенеровано (ok=19, fail=0), F36-промпт видалено, паритет prompts=builds=1047.**
   - **Черга 19 тегів** (18 нових танків оновлення + Ch74_Waffentrager_15, який мав промпт без збірки):
     жодного немає в `tank_slots_full.json` (клас G183) → прогін слухача з `--wot-path`

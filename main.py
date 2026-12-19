@@ -1241,6 +1241,14 @@ class WotAssistantHQ:
                 u.SetForegroundWindow(hwnd)
             except Exception:
                 pass
+        else:
+            # shell мертвий (нативна ✕ → WM_CLOSE → вихід процесу) — без
+            # перезапуску трей став односторонніми дверима: клік по іконці не
+            # повертав вікно (19.12.2026). Живий, але ще не зареєстрував HWND
+            # (завантаження) — не чіпаємо: вікно з'явиться саме при loaded.
+            proc = getattr(self, "_shell_proc", None)
+            if proc is None or proc.poll() is not None:
+                self._launch_web_shell()
         if (self.active_view == "maps"
                 and self.active_group_id != firebase_groups.PUBLIC_GROUP_ID):
             self._start_group_sync()
@@ -2980,11 +2988,38 @@ class WotAssistantHQ:
         keyboard.add_hotkey('F1', lambda: self.safe_execute(self.help_manager.toggle_overlay))
         if not self._web_mode:
             keyboard.add_hotkey('F10', lambda: self.safe_execute(self.toggle_visibility))  # F10: Показати/Приховати вікно
-        keyboard.add_hotkey('ctrl+z', lambda: self.safe_execute(self.painter.ctrl_z_undo), suppress=True)
-        keyboard.add_hotkey('ctrl+a', lambda: self.safe_execute(self._toggle_select_all), suppress=True)
+            # Ctrl+A/Ctrl+Z — ТІЛЬКИ віконний scope (19.12.2026): глобальні
+            # add_hotkey(..., suppress=True) ковтали комбінації СИСТЕМНО (Notepad,
+            # браузер — скрізь, поки застосунок живе у трей). Web-режим: JS
+            # paint.js шле KeyA/KeyZ на /api/paint/key (у текстових полях —
+            # нативна поведінка, без sendKey).
+            self.root.bind_all("<Control-a>", self._on_ctrl_a_hotkey)
+            self.root.bind_all("<Control-z>", self._on_ctrl_z_hotkey)
         self.root.bind_all("<Control-Up>", lambda e: self._handle_ctrl_up())
         self.root.bind_all("<Control-Down>", lambda e: self._handle_ctrl_down())
         self.win_mgr.bind_controls(self.top_bar)
+
+    def _focus_in_text_field(self):
+        try:
+            w = self.root.focus_get()
+        except Exception:
+            return False
+        return isinstance(w, (tk.Entry, tk.Text))
+
+    def _on_ctrl_a_hotkey(self, event):
+        """Ctrl+A у Tk-вікні: select-all об'єктів (малювання). Фокус у текстовому
+        полі → return None: нативний Entry-біндінг Control-a працює як є."""
+        if self._focus_in_text_field():
+            return None
+        self._toggle_select_all()
+        return "break"
+
+    def _on_ctrl_z_hotkey(self, event):
+        """Ctrl+Z у Tk-вікні: undo малювання. Гард текстового поля — той самий."""
+        if self._focus_in_text_field():
+            return None
+        self.painter.ctrl_z_undo()
+        return "break"
 
     def load_logo(self):
         try:

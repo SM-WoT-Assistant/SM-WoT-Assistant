@@ -2302,6 +2302,12 @@ class Bridge:
                         p._on_delete_key(_FakeEvent())
                     elif code == "Escape":
                         p.on_escape_deselect(_FakeEvent())
+                    elif code == "KeyA" and ctrl:
+                        # Ctrl+A: web-шлях (19.12.2026 — глобальний suppress
+                        # прибрано; JS шле сюди поза текстовими полями)
+                        bridge.app._toggle_select_all()
+                    elif code == "KeyZ" and ctrl:
+                        p.ctrl_z_undo()
                     else:
                         raise ValueError(f"bad key {code}")
                     return bridge._paint_payload()

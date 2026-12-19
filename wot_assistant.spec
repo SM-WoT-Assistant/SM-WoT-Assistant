@@ -122,7 +122,14 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=os.path.join(root, "icon.ico") if os.path.exists(os.path.join(root, "icon.ico")) else None,
+    # SPEC = повний шлях до spec-файлу (PyInstaller build_main.py:1187), SPECPATH =
+    # його папка — os.path.dirname(SPECPATH) дав батьківську папку репо, тому
+    # icon.ico ніколи не знаходився і EXE збирався з дефолтною іконкою Python
+    # (19.12.2026). `root` лишається як є НАВМИСНО: його datas зараз вказують на
+    # батьківську папку і мертві; пробудження б включило deprecated maps/ у бандл.
+    icon=os.path.join(os.path.dirname(os.path.abspath(SPEC)), "icon.ico")
+    if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(SPEC)), "icon.ico"))
+    else None,
 )
 
 coll = COLLECT(

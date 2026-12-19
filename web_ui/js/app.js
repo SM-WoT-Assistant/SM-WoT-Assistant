@@ -245,8 +245,8 @@ async function s7post(path, data) {
   } catch (_) { return null; }
 }
 
-function s7Minimize() { s7post("/api/web/minimize", {}); }
-function s7CloseWindow() { s7post("/api/web/close", {}); }
+/* s7Minimize/s7CloseWindow прибрано 19.12.2026: кнопки btnMin/btnClose
+   дублювали нативний титул Windows («вікно у вікні»); вікно ховає нативна ✕ */
 
 /* ---------------- settings (gear) ---------------- */
 async function s7OpenSettings() {
@@ -641,8 +641,6 @@ function s7OpenGroupDeleted(ids) {
 
 /* ---------------- topbar wiring (Stage 7) ---------------- */
 document.getElementById("btnGear").addEventListener("click", () => s7OpenSettings());
-document.getElementById("btnMin").addEventListener("click", () => s7Minimize());
-document.getElementById("btnClose").addEventListener("click", () => s7CloseWindow());
 document.getElementById("btnIdent").addEventListener("click", () => s7IdentityAction());
 document.getElementById("btnIdentEdit").addEventListener("click", () => s7OpenEdit());
 

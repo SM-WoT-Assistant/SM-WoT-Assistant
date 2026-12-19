@@ -490,10 +490,14 @@
       return;
     }
     var ctrl = e.ctrlKey || e.metaKey;
-    /* Ctrl+Z / Ctrl+A робить ГЛОБАЛЬНИЙ keyboard lib (Tk-головний потік) —
-       JS тільки приглушує браузерне, інакше було б подвійне виконання. */
+    /* Ctrl+Z / Ctrl+A: раніше їх ковтав ГЛОБАЛЬНИЙ keyboard lib (suppress=True)
+       — система втрачала комбінації скрізь, поки застосунок у трей (фікс
+       19.12.2026). Тепер JS шле на сервер сам; браузерне приглушуємо, щоб не
+       було подвійного виконання. У полях тексту (inField вище) — нативна
+       поведінка без sendKey. */
     if (ctrl && (e.code === "KeyZ" || e.code === "KeyA")) {
       e.preventDefault();
+      sendKey(e.code, true, e.shiftKey);
       return;
     }
     if (e.code === "KeyV") {
