@@ -44083,5 +44083,647 @@
       1
     ],
     "post_progression_tree": "Ch71_WZ_219"
+  },
+  "A198_Christie_M1921": {
+    "crew_roles": [
+      "commander",
+      "driver",
+      "gunner",
+      "loader"
+    ],
+    "equipment_slots": 1,
+    "consumable_slots": [
+      "6",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": false,
+    "field_mods": [],
+    "nation": "usa",
+    "equipment_slot_types": [
+      1
+    ]
+  },
+  "Ch74_Waffentrager_15": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "driver",
+      "radioman",
+      "loader",
+      "loader"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "china",
+    "equipment_slot_types": [
+      4,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_ATSPG_support"
+  },
+  "Cz41_Petra": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "driver",
+      "loader"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "czech",
+    "equipment_slot_types": [
+      5,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_HT_assault"
+  },
+  "F125_Panhard_M6_Proto": {
+    "crew_roles": [
+      "commander",
+      "driver",
+      "gunner",
+      "radioman"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "france",
+    "equipment_slot_types": [
+      3,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_LT_support"
+  },
+  "F145_Scarabee": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "driver"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "france",
+    "equipment_slot_types": [
+      2,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_MT_support"
+  },
+  "G190_TH_72": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "driver"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "germany",
+    "equipment_slot_types": [
+      3,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_LT_support"
+  },
+  "G192_E_10": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "loader",
+      "driver"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": false,
+    "field_mods": [],
+    "nation": "germany",
+    "equipment_slot_types": [
+      1,
+      1,
+      1
+    ]
+  },
+  "G201_Panzerjager_I_mit_7_5_cm": {
+    "crew_roles": [
+      "commander",
+      "driver",
+      "gunner"
+    ],
+    "equipment_slots": 2,
+    "consumable_slots": [
+      "6",
+      "6",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": false,
+    "field_mods": [],
+    "nation": "germany",
+    "equipment_slot_types": [
+      1,
+      1
+    ]
+  },
+  "G202_PzKpfw_T_34_747_r": {
+    "crew_roles": [
+      "commander",
+      "driver",
+      "radioman",
+      "loader"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": false,
+    "field_mods": [],
+    "nation": "germany",
+    "equipment_slot_types": [
+      1,
+      1,
+      1
+    ]
+  },
+  "G205_Jagdpanzer_7_Pfanne": {
+    "crew_roles": [
+      "commander",
+      "driver"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "germany",
+    "equipment_slot_types": [
+      4,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_ATSPG_sniper"
+  },
+  "GB154_FV112_Puncher": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "driver"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "uk",
+    "equipment_slot_types": [
+      4,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_ATSPG_sniper"
+  },
+  "GB159_FV4602_Victorious": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "driver"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "uk",
+    "equipment_slot_types": [
+      5,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_HT_universal"
+  },
+  "GB160_A20": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "driver",
+      "radioman",
+      "loader"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": false,
+    "field_mods": [],
+    "nation": "uk",
+    "equipment_slot_types": [
+      1,
+      1,
+      1
+    ]
+  },
+  "Pl43_Kruk": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "loader",
+      "driver"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "poland",
+    "equipment_slot_types": [
+      5,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_HT_universal"
+  },
+  "R222_KV_90": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "driver",
+      "radioman",
+      "loader",
+      "loader"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "ussr",
+    "equipment_slot_types": [
+      5,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_HT_assault"
+  },
+  "R241_T_26_76": {
+    "crew_roles": [
+      "commander",
+      "driver",
+      "gunner"
+    ],
+    "equipment_slots": 2,
+    "consumable_slots": [
+      "6",
+      "6",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": false,
+    "field_mods": [],
+    "nation": "ussr",
+    "equipment_slot_types": [
+      1,
+      1
+    ]
+  },
+  "S38_Huggorm": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "driver",
+      "loader"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "sweden",
+    "equipment_slot_types": [
+      2,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_MT_universal"
+  },
+  "S40_Tornrigg": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "driver"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "sweden",
+    "equipment_slot_types": [
+      2,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_MT_universal"
+  },
+  "S42_Strv_T_fm_53": {
+    "crew_roles": [
+      "commander",
+      "gunner",
+      "driver"
+    ],
+    "equipment_slots": 3,
+    "consumable_slots": [
+      "6",
+      "6",
+      "6",
+      "7",
+      "8",
+      "8",
+      "8"
+    ],
+    "available_equipment": [
+      "additionalInvisibilityDevice",
+      "camouflageNet",
+      "deluxeAdditionalInvisibilityDevice",
+      "deluxeCamouflageNet",
+      "trophyBasicAdditionalInvisibilityDevice",
+      "trophyUpgradedAdditionalInvisibilityDevice"
+    ],
+    "has_post_progression": true,
+    "field_mods": [],
+    "nation": "sweden",
+    "equipment_slot_types": [
+      5,
+      1,
+      1
+    ],
+    "post_progression_tree": "role_HT_support"
   }
 }

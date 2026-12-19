@@ -2,6 +2,24 @@
 
 > Джерело: AGENTS.md (реорганізація документації, 04.08.2026). Секції перенесені вербатім.
 
+## 19.12.2026
+
+- **#1452: завершення — 19 нових танків без збірок згенеровано (ok=19, fail=0), F36-промпт видалено, паритет prompts=builds=1047.**
+  - **Черга 19 тегів** (18 нових танків оновлення + Ch74_Waffentrager_15, який мав промпт без збірки):
+    жодного немає в `tank_slots_full.json` (клас G183) → прогін слухача з `--wot-path`
+    самовідновив слоти з клієнтського XML (+18 записів у `tank_slots_full.json`),
+    потім повний цикл промпт → Google AI → `[OK] uploaded`: **`Done: ok=19, fail=0`**.
+  - **F36_AMX_AC_Mle1948_FL** (bad tag `_fl`, #1711): промпт видалено з RTDB
+    (`PUT null`) і локального `prompts_cache.json` — це було джерелом warning
+    `admin_ui.status: Builds (1028) ≠ Prompts (1030)`.
+  - **Верифікація**: повний рескан RTDB новим валідатором — **1047/1047 good, bad=0, empty=0**;
+    паритет `prompts=1047 = builds=1047` (only_prompt=0, only_build=0) — warning
+    `Builds ≠ Prompts` закрито. Канонічні витратники в спот-перевірці
+    (A198/Ch74/S42: `consumables_2` = largeRepairKit + largeMedkit + національна рація).
+  - Версії RTDB: `builds/version` → 40, `prompts/version` → 250.
+  - Дані: `prompts_cache.json` −F36 +19 нових (усі `WOT Tank:`), `tank_slots_full.json` +642 рядки.
+  - Слухач відпрацював чисто (вийшов сам, copy-Chrome 0, error_reports без нових записів).
+
 ## 17.12.2026
 
 - **#1452: двошаровий корінь `crew_bad_format` для A09/A10 — порожній пул `gunner_2` + стрип `[]` у Firebase.**
